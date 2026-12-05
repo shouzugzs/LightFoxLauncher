@@ -1,5 +1,94 @@
 # Changelog
 
+## 0.5.4
+
+### Changed（图标）
+
+* **换用官方像素狐狸 logo**：品牌栏标记、窗口与任务栏图标从原先代码绘制的
+  矢量狐狸换成 `fox-logo.svg` 的 16×16 像素图（逐格 GDI 绘制，仍是零依赖、
+  单文件）。像素形状固定，四个配色槽（描边/主体/点缀/浅色）由调用方传入，
+  可随时换色或跟随主题。
+
+### Improved（联机体验）
+
+* **IPv6 优先名副其实**：有全球 IPv6 地址时跳过耗时最长、且此时用不上的
+  NAT-PMP 长退避重试（最多可达一分钟以上），"开服"在双栈家宽上更快返回；
+  无 IPv6 时保留完整的 IPv4 映射尝试。
+* **IPv6 地址格式修正**：提示文案里发给朋友的 IPv6 地址补上方括号
+  `[地址]:端口`，否则是歧义/非法格式，粘进游戏"直接连接"会失败。
+* **修复提示文字里的多余反斜杠**：无 IPv6 + 映射失败的提示用了 `\\`
+  （字面反斜杠 + 续行），会显示成 `；\      朋友…`；改用 `concat!`。
+* **结果显示端口不再串台**：检测/开服在后台进行时若用户改了端口框，
+  结果会以启动时锁定的端口渲染，不再贴错地址。
+
+### Fixed（GUI 界面美化与框/画面错位）
+
+* **标题栏白条**：窗口主体是深色的，但 Windows 系统标题栏仍是默认白色，
+  顶部形成一条刺眼的白带。现在用 `DwmSetWindowAttribute` 把标题栏与文字
+  颜色跟随当前主题（旧版 Windows 不支持时自动忽略）。
+* **联机 / 通知页按钮换肤**：这两页共 10 个按钮漏在 `skin_buttons()` 名单外，
+  所以它们还带着 Windows 95 的灰色浮雕面，和同页的主题控件像两个程序。
+  现在统一走自绘圆角按钮。
+* **自绘按钮字体不再乱变**：`WM_DRAWITEM` 拿到的是父窗口 DC，字体取决于
+  `paint()` 上一次选中了什么，所以按钮文字时粗时细。现在发布独立的
+  `BTN_FONT` / `BTN_FONT_BOLD`，普通按钮用常规体、主按钮（启动游戏）
+  用粗体，画完即恢复原字体。
+* **提示文字被误加粗**：`section_head()` 选中 `BOLD_FONT` 后没有恢复，
+  导致同一页后画的提示行（如「删除只影响 versions/ …」）全部变粗。
+  现在保存并恢复进入时的字体。
+* **状态栏文字溢出**：下载页的长状态行（「正式版 N 个 · 预览版 N 个，也可直接输入版本号」）
+  会画到控件右边界之外、被裁成半句。给所有单行 `STATIC` 状态/提示标签
+  加上 `SS_ENDELLIPSIS`，过长时以 `…` 截断。
+* **版本 / 联机页列表与卡片重边**：两处列表被放在卡片完全相同的矩形上，
+  列表的方角描边和卡片的圆角边框叠在一起，形成错位双线。现在列表按
+  `CARD_PAD` 内嵌进卡片；空的静态信息行不再画空边框（此前右下角有
+  一条无内容的孤立细条）。
+* **联机页卡片多留了一行**：卡片按 3 行算高，但控件只有 2 行，底部留下
+  一条 38px 的空白带。
+* **版本号底衬**：品牌栏右上角 `v0.5.1` 文字下的米色圆角 pill 像一层阴影，
+  去掉后只保留强调色文字。
+
+让 Linux/macOS 的**库与 CLI** 真正按目标平台运行，而不只是能编译通过（GUI 仍是
+Windows 独占，非 Windows 编译成指向 CLI 的 stub）。零依赖约束不变。
+
+### Changed
+
+* **平台判定改为按目标架构/系统派生**：`util::os_name()`、`os_arch()`、`os_version()`
+  此前固定返回 `windows`/`x64`/`10.0`，导致非 Windows 构建会挑错 LWJGL natives、
+  误放行 Windows 专属规则。现在分别返回 `windows|linux|osx`、
+  `x64|x86|arm64`（先按 `target_arch`，aarch64 不再被当成 x64）与
+  `10.0`（仅 Windows，其余为空）。新增 `path_sep()`、`java_exe_name()`、
+  `javaw_exe_name()` 三个共享 helper。
+* **classpath 与 PATH 分隔符**：`launcher` 拼 `-cp` 和 `java` 扫描 `PATH` 都改用
+  `util::path_sep()`（Unix `:`），不再写死 `;`。
+* **Java 可执行文件名**：`java_exe_in`、`find_system`、`launcher::java_exe`、
+  `pick_console_variant` 以及深度发现 `javafind` 全部改查 `bin/java`（Unix）或
+  `bin/java.exe`/`javaw.exe`（Windows），非 Windows 不再寻找不存在的 `javaw`。
+  `javafind` 的 `where.exe` 换成 Unix 的 `which -a`，注册表扫描只在 Windows 执行，
+  安装根从 `Program Files` 换成 `/usr/lib/jvm`、`/opt/java`、SDKMAN! 等 Unix 布局。
+* **Mojang runtime 可执行权限**：安装时收集 manifest 中 `executable:true` 的文件，
+  Unix 下下载完成后统一设为 `0755`；否则新下载的 `bin/java` 会因 0644 无法执行。
+  Windows 无此位，保持原样。
+* **natives 选择按平台**：`libraries` 从 `native_os_tags()`（`windows` / `linux` /
+  `macos`+`osx`）解析 classifier 与 `natives` map，支持 `natives-linux`、
+  `natives-linux-64`、`natives-macos`/`-arm64`；其它 OS 与异架构 bundle 一律丢弃。
+  判定抽成 `is_ours_for` 纯函数，可在任意宿主上测全部平台的分支。
+* **native 文件后缀**：`zip::extract` 平铺 `.so`、`.so.N`、`.dylib`、`.jnilib`
+  （除原有 `.dll`/`.exe`），让 `-Djava.library.path` 在 Unix 上也能找到库。
+* **规则匹配**：`version::os_version_matches` 在 `os_version()` 为空时不再把任何
+  `os.version` 规则判为匹配（空串会让 `p.starts_with("")` 恒真，误放行 macOS 规则）。
+* **测试改为平台无关**：`version`、`libraries`、`java`、`zip` 的相关用例不再
+  硬断言 Windows 结果，新增跨平台纯函数用例与 `executable` 标志、Unix 后缀测试。
+* **`scripts/cross-check.ps1`** 增加语义守卫（cfg 驱动的平台 helper、classpath 分隔符、
+  Unix native 后缀、runtime 可执行位处理），防止 `cargo check` 看不见的硬编码回归。
+* **`docs/CONTRACT.md`** 补平台取值矩阵与上述行为契约；`README` 说明 GUI 边界。
+
+### Known boundary
+
+非 Windows 的 `net` 后端仍无 TLS：`https://`（Mojang 全站）会返回明确错误，
+Windows 走 WinHTTP 不受影响。因此 Linux/macOS 构建目前可编译、可跑单元测试、
+可用纯 `http://` 镜像，但**不能直接从 Mojang 下载**。接入 Unix TLS 后端是后续独立改动。
+
 ## 0.5.1
 
 控件外观收尾 + 两处对齐修复。

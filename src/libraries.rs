@@ -77,23 +77,59 @@ fn legacy_arch() -> &'static str {
     }
 }
 
-/// For a string mentioning `natives-windows`, the suffix after it
-/// (`""` for the plain bundle, `"-arm64"`, `"-x86"`, `"-64"`, …).
-fn windows_native_suffix(s: &str) -> Option<&str> {
-    let stem = s.strip_suffix(".jar").unwrap_or(s);
-    let i = stem.find("natives-windows")?;
-    Some(&stem[i + "natives-windows".len()..])
+/// OS tags that may appear in native classifiers for this platform.
+///
+/// Mojang's `rules[].os.name` says `osx`, but modern LWJGL (1.19+) ships
+/// `natives-macos` / `natives-macos-arm64` while older manifests use
+/// `natives-osx`. Both have to resolve on a macOS build. A Linux build must
+/// never accept a Windows or macOS tag, and vice versa.
+fn native_os_tags() -> &'static [&'static str] {
+    if cfg!(target_os = "windows") {
+        &["windows"]
+    } else if cfg!(target_os = "macos") {
+        &["macos", "osx"]
+    } else {
+        &["linux"]
+    }
 }
 
-/// Does this classifier/name/path denote the Windows natives bundle for *our*
-/// arch? `natives-windows` and `natives-windows-64` qualify on x64; `-32`,
-/// `-x86`, `-arm`, `-arm64` do not.
-fn is_ours(s: &str) -> bool {
-    match windows_native_suffix(s) {
+/// For a string mentioning `natives-<tag>` for one of `tags`, the suffix
+/// after it (`""` for the plain bundle, `"-arm64"`, `"-x86"`, `"-64"`, …).
+/// Only the supplied OS tags are recognised, so a `natives-windows` jar is
+/// never mistaken for the Linux bundle on a Linux build. Keeping `tags` as a
+/// parameter lets the tests exercise every platform's decision on any host.
+fn native_suffix_for<'a>(s: &'a str, tags: &[&str]) -> Option<&'a str> {
+    let stem = s.strip_suffix(".jar").unwrap_or(s);
+    for tag in tags {
+        let needle = format!("natives-{tag}");
+        if let Some(i) = stem.find(&needle) {
+            return Some(&stem[i + needle.len()..]);
+        }
+    }
+    None
+}
+
+fn native_suffix(s: &str) -> Option<&str> {
+    native_suffix_for(s, native_os_tags())
+}
+
+/// Does `s` denote the natives bundle for `tags` on an arch whose legacy
+/// suffix is `arch`? `natives-linux` and `natives-linux-64` qualify on x64;
+/// `-32`, `-x86`, `-arm`, `-arm64` and any other OS tag do not.
+fn is_ours_for(s: &str, tags: &[&str], arch: &str, arm64: bool) -> bool {
+    match native_suffix_for(s, tags) {
         Some("") => true,
-        Some(rest) => rest == format!("-{}", legacy_arch()),
+        // Modern 1.19+ entries spell the arch directly as -arm64.
+        Some("-arm64") => arm64,
+        Some(rest) => rest == format!("-{arch}"),
         None => false,
     }
+}
+
+/// Does this classifier/name/path denote the natives bundle for *our* OS and
+/// arch?
+fn is_ours(s: &str) -> bool {
+    is_ours_for(s, native_os_tags(), legacy_arch(), os_arch() == "arm64")
 }
 
 /// Name suffix of the maven classifier (`natives-windows`, `natives-linux`, …).
@@ -119,18 +155,21 @@ fn native_classifier(lib: &Library) -> Option<&Download> {
     if lib.classifiers.is_empty() {
         return None;
     }
-    // Preferred keys: legacy `natives["windows"]` with `${arch}` filled in
-    // (`natives-windows-64`), then the bare `natives-windows`.
+    // Preferred keys: the legacy `natives` map entry for *our* OS, with
+    // `${arch}` filled in (e.g. `natives-linux-64`), then the bare
+    // `natives-<os>` classifier for each of our OS spellings.
     let mut preferred: Vec<String> = Vec::new();
     for (os, val) in &lib.natives {
-        if os.eq_ignore_ascii_case("windows") {
+        if native_os_tags().iter().any(|t| os.eq_ignore_ascii_case(t)) {
             preferred.push(val.replace("${arch}", legacy_arch()));
         }
     }
-    if legacy_arch() == "64" {
-        preferred.push("natives-windows-64".to_string());
+    for tag in native_os_tags() {
+        if legacy_arch() == "64" {
+            preferred.push(format!("natives-{tag}-{}", legacy_arch()));
+        }
+        preferred.push(format!("natives-{tag}"));
     }
-    preferred.push("natives-windows".to_string());
 
     for key in &preferred {
         if let Some((_, d)) = lib.classifiers.iter().find(|(k, _)| k == key) {
@@ -139,7 +178,7 @@ fn native_classifier(lib: &Library) -> Option<&Download> {
             }
         }
     }
-    // Last resort: any classifier that is unambiguously the Windows bundle.
+    // Last resort: any classifier that is unambiguously our OS+arch bundle.
     lib.classifiers
         .iter()
         .find(|(k, _)| is_ours(k))
@@ -326,6 +365,66 @@ mod tests {
         (k.to_string(), dl(path))
     }
 
+    /// Primary native OS tag for the running platform, used to build test
+    /// fixtures that select correctly on every build target.
+    fn our_tag() -> &'static str {
+        native_os_tags()[0]
+    }
+
+    /// A classifier/path for the running platform.
+    fn ours(suffix: &str) -> String {
+        format!("natives-{}{}", our_tag(), suffix)
+    }
+
+    /// The pure decision function must produce the same answer for Linux,
+    /// macOS and Windows no matter which host the tests happen to run on.
+    #[test]
+    fn native_os_selection_is_platform_aware() {
+        let x64 = ("64", false);
+        let win = &["windows"];
+        let lin = &["linux"];
+        let mac = &["macos", "osx"];
+
+        // Each platform accepts only its own tag.
+        assert!(is_ours_for("natives-windows", win, x64.0, x64.1));
+        assert!(!is_ours_for("natives-linux", win, x64.0, x64.1));
+        assert!(is_ours_for("natives-linux", lin, x64.0, x64.1));
+        assert!(!is_ours_for("natives-windows", lin, x64.0, x64.1));
+        assert!(is_ours_for("natives-macos", mac, x64.0, x64.1));
+        assert!(is_ours_for("natives-osx", mac, x64.0, x64.1));
+        assert!(!is_ours_for("natives-linux", mac, x64.0, x64.1));
+
+        // arch suffixes
+        assert!(is_ours_for("natives-linux-64", lin, "64", false));
+        assert!(!is_ours_for("natives-linux-32", lin, "64", false));
+        assert!(is_ours_for("natives-linux-arm64", lin, "64", true));
+        assert!(!is_ours_for("natives-linux-arm64", lin, "64", false));
+        assert!(!is_ours_for("natives-windows-x86", win, "64", false));
+
+        // .jar suffix and maven-ish paths
+        assert!(is_ours_for("p/lwjgl-3.3.1-natives-linux.jar", lin, "64", false));
+        assert_eq!(
+            native_suffix_for("p/lwjgl-natives-linux-64.jar", lin),
+            Some("-64")
+        );
+    }
+
+    /// The running platform's own helpers must agree with the pure function.
+    #[test]
+    fn native_helpers_agree_with_running_platform() {
+        assert!(is_ours(&ours("")));
+        assert!(is_ours(&format!("{}.jar", ours(""))));
+        if legacy_arch() == "64" {
+            assert!(is_ours(&ours("-64")));
+        }
+        // A foreign OS tag is never ours.
+        for foreign in ["windows", "linux", "osx", "macos"] {
+            if !native_os_tags().iter().any(|t| *t == foreign) {
+                assert!(!is_ours(&format!("natives-{foreign}")), "{foreign}");
+            }
+        }
+    }
+
     fn test_dir(tag: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!(
             "lfl-meta-lib-{tag}-{}-{}",
@@ -375,13 +474,20 @@ mod tests {
             classifier("natives-windows", "p/jinput-platform-2.0.5-natives-windows.jar"),
             classifier("natives-windows-32", "p/jinput-platform-2.0.5-natives-windows-32.jar"),
             classifier("natives-windows-64", "p/jinput-platform-2.0.5-natives-windows-64.jar"),
+            classifier(&ours(""), &format!("p/{}.jar", ours(""))),
+            classifier(&ours("-32"), &format!("p/{}-32.jar", ours(""))),
+            classifier(&ours("-64"), &format!("p/{}-64.jar", ours(""))),
         ];
         l.natives = vec![
             ("linux".into(), "natives-linux".into()),
             ("windows".into(), "natives-windows-${arch}".into()),
+            (our_tag().into(), format!("{}-${{arch}}", ours(""))),
         ];
-        assert!(native_classifier(&l).unwrap().path.ends_with("natives-windows-64.jar"));
-        assert_eq!(legacy_arch(), "64");
+        // The 32/64 sibling for *our* OS wins (or the bare one when the
+        // manifest carries no arch suffix for it).
+        let got = native_classifier(&l).unwrap().path.clone();
+        assert!(got.contains(our_tag()), "{got}");
+        assert_eq!(legacy_arch(), if os_arch() == "x86" { "32" } else { "64" });
 
         // lwjgl-platform (1.8.9): natives map has no ${arch} => bare classifier.
         let mut l = lib("org.lwjgl.lwjgl:lwjgl-platform:2.9.4-nightly-20150209", None);
@@ -389,22 +495,29 @@ mod tests {
             classifier("natives-osx", "x/osx.jar"),
             classifier("natives-windows", "x/windows.jar"),
             classifier("natives-linux", "x/linux.jar"),
+            classifier(&ours(""), &format!("x/{}.jar", ours(""))),
         ];
         l.natives = vec![
             ("linux".into(), "natives-linux".into()),
             ("osx".into(), "natives-osx".into()),
             ("windows".into(), "natives-windows".into()),
+            (our_tag().into(), ours("")),
         ];
-        assert!(native_classifier(&l).unwrap().path.ends_with("windows.jar"));
+        let got = native_classifier(&l).unwrap().path.clone();
+        assert!(
+            native_os_tags().iter().any(|t| got.contains(t)),
+            "selected classifier must be ours, got {got}"
+        );
 
         // tv.twitch style: only -32/-64 keys exist.
         let mut l = lib("tv.twitch:twitch-external-platform:4.5", None);
         l.classifiers = vec![
-            classifier("natives-windows-32", "x/w32.jar"),
-            classifier("natives-windows-64", "x/w64.jar"),
+            classifier(&ours("-32"), "x/w32.jar"),
+            classifier(&ours("-64"), "x/w64.jar"),
         ];
-        l.natives = vec![("windows".into(), "natives-windows-${arch}".into())];
-        assert!(native_classifier(&l).unwrap().path.ends_with("w64.jar"));
+        l.natives = vec![(our_tag().into(), format!("{}-${{arch}}", ours("")))];
+        let expected = if legacy_arch() == "64" { "w64.jar" } else { "w32.jar" };
+        assert!(native_classifier(&l).unwrap().path.ends_with(expected));
     }
 
     #[test]
@@ -414,51 +527,66 @@ mod tests {
             "org.lwjgl:lwjgl:3.3.1",
             Some(dl("org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1.jar")),
         );
-        l.classifiers = vec![
+        // List every classifier *except* the running platform's own tag.
+        let mut classifiers = vec![
             classifier("natives-linux", "l.jar"),
+            classifier("natives-windows", "w.jar"),
             classifier("natives-macos", "m.jar"),
+            classifier("natives-osx", "x.jar"),
         ];
+        classifiers.retain(|(k, _)| !native_os_tags().iter().any(|t| k.contains(&format!("natives-{t}"))));
+        l.classifiers = classifiers;
         l.natives = vec![("linux".into(), "natives-linux".into())];
+        // None of the remaining classifiers belongs to this platform.
         assert!(native_classifier(&l).is_none());
         let sel = select(&Version {
             id: "x".into(),
-            libraries: vec![l],
+            libraries: vec![l.clone()],
             ..Version::default()
         });
         assert_eq!(sel.jars.len(), 1, "class jar stays on the classpath");
         assert!(sel.natives.is_empty());
+        // Adding our own classifier makes it selectable again.
+        l.classifiers.push(classifier(&ours(""), "o.jar"));
+        l.natives.push((our_tag().into(), ours("")));
+        assert!(native_classifier(&l).is_some());
     }
 
     #[test]
     fn modern_native_detection_by_name_and_path() {
         // 1.20.1: artifact is the natives jar, name ends with :natives-windows
+        let our_jar = format!("org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-{}.jar", ours(""));
         let l = lib(
-            "org.lwjgl:lwjgl:3.3.1:natives-windows",
-            Some(dl("org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-windows.jar")),
+            &format!("org.lwjgl:lwjgl:3.3.1:{}", ours("")),
+            Some(dl(&our_jar)),
         );
         assert!(is_our_native_bundle(&l, l.artifact.as_ref().unwrap()));
         // path-only detection
-        let l2 = lib(
-            "org.lwjgl:lwjgl:3.3.1",
-            Some(dl("org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-windows.jar")),
-        );
+        let l2 = lib("org.lwjgl:lwjgl:3.3.1", Some(dl(&our_jar)));
         assert!(is_our_native_bundle(&l2, l2.artifact.as_ref().unwrap()));
         // arm64 / x86 siblings must NOT be picked on x64
         for bad in [
-            "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-windows-arm64.jar",
-            "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-windows-x86.jar",
-            "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-windows-32.jar",
-            "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-linux.jar",
-            "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-macos.jar",
+            format!("org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-{}-arm64.jar", ours("")),
+            format!("org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-{}-x86.jar", ours("")),
+            format!("org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-{}-32.jar", ours("")),
+            "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-linux.jar".to_string(),
+            "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-macos.jar".to_string(),
+            "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-windows.jar".to_string(),
         ] {
-            let l = lib("org.lwjgl:lwjgl:3.3.1", Some(dl(bad)));
+            // Skip the one foreign tag that is actually ours on this host.
+            if bad.contains(&ours("")) {
+                continue;
+            }
+            let l = lib("org.lwjgl:lwjgl:3.3.1", Some(dl(&bad)));
             assert!(!is_our_native_bundle(&l, l.artifact.as_ref().unwrap()), "{bad}");
         }
+        let arm = format!("org.lwjgl:lwjgl:3.3.1:{}-arm64", ours(""));
         let l = lib(
-            "org.lwjgl:lwjgl:3.3.1:natives-windows-arm64",
-            Some(dl("org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-windows-arm64.jar")),
+            &arm,
+            Some(dl(&format!("org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-{}-arm64.jar", ours("")))),
         );
-        assert!(!is_our_native_bundle(&l, l.artifact.as_ref().unwrap()));
+        // Only an actual arm64 build may accept the -arm64 sibling.
+        assert_eq!(is_our_native_bundle(&l, l.artifact.as_ref().unwrap()), os_arch() == "arm64");
         // a normal library is not a native
         let l = lib(
             "com.google.guava:guava:31.1-jre",
@@ -466,13 +594,13 @@ mod tests {
         );
         assert!(!is_our_native_bundle(&l, l.artifact.as_ref().unwrap()));
         assert!(!is_native_bundle(&l, l.artifact.as_ref().unwrap()));
-        // the arm64 sibling IS a native bundle, just not ours
+        // the arm64 sibling IS a native bundle (just usually not ours)
         let l = lib(
-            "org.lwjgl:lwjgl:3.3.1:natives-windows-arm64",
-            Some(dl("org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-windows-arm64.jar")),
+            &arm,
+            Some(dl(&format!("org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-{}-arm64.jar", ours("")))),
         );
         assert!(is_native_bundle(&l, l.artifact.as_ref().unwrap()));
-        assert!(!is_our_native_bundle(&l, l.artifact.as_ref().unwrap()));
+        assert_eq!(is_our_native_bundle(&l, l.artifact.as_ref().unwrap()), os_arch() == "arm64");
     }
 
     /// Live 1.20.1 shape: every native is its own library entry and the
@@ -480,10 +608,10 @@ mod tests {
     /// `os.arch`. They must be dropped, not put on the classpath.
     #[test]
     fn foreign_arch_natives_are_dropped_entirely() {
-        let win = || {
+        let ours_rule = || {
             vec![Rule {
                 action: "allow".into(),
-                os_name: Some("windows".into()),
+                os_name: Some(util::os_name().into()),
                 os_arch: None,
                 os_version: None,
                 features: Vec::new(),
@@ -496,30 +624,31 @@ mod tests {
                     "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-{suffix}.jar"
                 ))),
             );
-            l.rules = win();
+            l.rules = ours_rule();
             l
         };
         let mut core = lib(
             "org.lwjgl:lwjgl:3.3.1",
             Some(dl("org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1.jar")),
         );
-        core.rules = win();
+        core.rules = ours_rule();
+        let our_native = ours("");
         let v = Version {
             id: "1.20.1".into(),
             libraries: vec![
                 core,
-                mk("natives-windows"),
-                mk("natives-windows-arm64"),
-                mk("natives-windows-x86"),
+                mk(&our_native),
+                mk(&format!("{}-arm64", our_native)),
+                mk(&format!("{}-x86", our_native)),
             ],
             ..Version::default()
         };
         let sel = select(&v);
         assert_eq!(sel.jars.len(), 1, "only the class jar: {:?}", sel.jars);
-        assert_eq!(sel.natives.len(), 1, "only x64 natives: {:?}", sel.natives);
+        assert_eq!(sel.natives.len(), 1, "only our arch's natives: {:?}", sel.natives);
         assert_eq!(
             sel.natives[0].0.path,
-            "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-windows.jar"
+            format!("org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-{our_native}.jar")
         );
     }
 
@@ -533,8 +662,8 @@ mod tests {
                     Some(dl("org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1.jar")),
                 ),
                 lib(
-                    "org.lwjgl:lwjgl:3.3.1:natives-windows",
-                    Some(dl("org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-windows.jar")),
+                    &format!("org.lwjgl:lwjgl:3.3.1:{}", ours("")),
+                    Some(dl(&format!("org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-{}.jar", ours("")))),
                 ),
             ],
             ..Version::default()
@@ -542,12 +671,12 @@ mod tests {
         let sel = select(&v);
         assert_eq!(sel.jars.len(), 1);
         assert_eq!(sel.natives.len(), 1);
-        assert!(sel.natives[0].0.path.ends_with("-natives-windows.jar"));
+        assert!(sel.natives[0].0.path.ends_with(&format!("-{}.jar", ours(""))));
     }
 
     #[test]
     fn select_carries_extract_exclude() {
-        let mut l = lib("v:v:1", Some(dl("v/v/1/v-1-natives-windows.jar")));
+        let mut l = lib("v:v:1", Some(dl(&format!("v/v/1/v-1-{}.jar", ours("")))));
         l.extract_exclude = vec!["META-INF/".into()];
         let sel = select(&Version {
             id: "x".into(),
@@ -565,10 +694,10 @@ mod tests {
             Some(dl("org/lwjgl/lwjgl/lwjgl-platform/2.9.4-nightly-20150209/lwjgl-platform-2.9.4-nightly-20150209.jar")),
         );
         l.classifiers = vec![classifier(
-            "natives-windows",
-            "org/lwjgl/lwjgl/lwjgl-platform/2.9.4-nightly-20150209/lwjgl-platform-2.9.4-nightly-20150209-natives-windows.jar",
+            &ours(""),
+            &format!("org/lwjgl/lwjgl/lwjgl-platform/2.9.4-nightly-20150209/lwjgl-platform-2.9.4-nightly-20150209-{}.jar", ours("")),
         )];
-        l.natives = vec![("windows".into(), "natives-windows".into())];
+        l.natives = vec![(our_tag().into(), ours(""))];
         let sel = select(&Version {
             id: "1.8.9".into(),
             libraries: vec![l],

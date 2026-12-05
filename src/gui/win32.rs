@@ -266,6 +266,12 @@ pub const DT_NOPREFIX: UINT = 0x0800;
 pub const DT_END_ELLIPSIS: UINT = 0x8000;
 pub const DT_WORDBREAK: UINT = 0x0010;
 
+// Static-control styles. `SS_ENDELLIPSIS` makes a single-line label truncate
+// with "…" instead of drawing its text past the control's right edge, which is
+// how the download page's long status line used to spill into the next card.
+pub const SS_LEFT: DWORD = 0x0000;
+pub const SS_ENDELLIPSIS: DWORD = 0x0000_4000;
+
 pub const FW_NORMAL: i32 = 400;
 pub const FW_BOLD: i32 = 700;
 pub const DEFAULT_CHARSET: DWORD = 1;
@@ -489,6 +495,64 @@ extern "system" {
 /// Windows colour helpers: `RGB` is just `0x00BBGGRR`.
 pub const fn rgb(r: u8, g: u8, b: u8) -> u32 {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
+}
+
+// ---- DWM (dark caption bar) -------------------------------------------------
+
+/// `DWMWA_USE_IMMERSIVE_DARK_MODE`: makes the system title bar dark on
+/// Windows 10 1809+ and Windows 11. Value is a BOOL (u32, 1 = dark).
+pub const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+/// `DWMWA_CAPTION_COLOR`: sets the caption background as a COLORREF (`0x00BBGGRR`).
+/// Windows 11 22H2+ only; callers ignore the error on older systems.
+pub const DWMWA_CAPTION_COLOR: u32 = 35;
+/// `DWMWA_TEXT_COLOR`: caption text colour, same COLORREF format (Win11 22H2+).
+pub const DWMWA_TEXT_COLOR: u32 = 36;
+
+#[link(name = "dwmapi")]
+extern "system" {
+    pub fn DwmSetWindowAttribute(
+        hwnd: HWND,
+        attribute: u32,
+        value: *const c_void,
+        value_size: u32,
+    ) -> i32;
+}
+
+/// Colour the system title bar to match the app background. On Windows versions
+/// without DWM caption theming this is a no-op (the call simply fails).
+pub fn set_caption_color(hwnd: HWND, bg: u32, text: u32) {
+    unsafe {
+        // Windows 10 (1809+) and Windows 11: dark system title bar. This is
+        // the only caption hook available on Win10, where the explicit
+        // caption-colour attributes below are unsupported. Follow the theme:
+        // a light palette gets a light title bar, a dark one a dark bar.
+        let r = bg & 0xFF;
+        let g = (bg >> 8) & 0xFF;
+        let b = (bg >> 16) & 0xFF;
+        let luma = r * 77 + g * 150 + b * 29; // ~ 0..255*256
+        let mut dark: u32 = if luma < 128 * 256 { 1 } else { 0 };
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &mut dark as *mut u32 as *const c_void,
+            4,
+        );
+        // Windows 11 22H2+: exact colour match. Fails harmlessly on Win10.
+        let mut bg = bg;
+        let mut text = text;
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_CAPTION_COLOR,
+            &mut bg as *mut u32 as *const c_void,
+            4,
+        );
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TEXT_COLOR,
+            &mut text as *mut u32 as *const c_void,
+            4,
+        );
+    }
 }
 
 // ---- common controls -------------------------------------------------------

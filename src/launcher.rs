@@ -316,12 +316,12 @@ pub fn prepare(o: &Options) -> Res<Prepared> {
     let java = match &o.java {
         Some(p) => {
             let exe = if p.is_dir() {
-                let javaw = p.join("bin").join("javaw.exe");
-                if javaw.exists() {
-                    javaw
-                } else {
-                    p.join("bin").join("java.exe")
-                }
+                // Only Windows has a separate javaw.exe; elsewhere the console
+                // variant is the only executable.
+                let javaw = util::javaw_exe_name()
+                    .map(|n| p.join("bin").join(n))
+                    .filter(|x| x.exists());
+                javaw.unwrap_or_else(|| p.join("bin").join(util::java_exe_name()))
             } else {
                 p.clone()
             };
@@ -380,7 +380,7 @@ pub fn build_launch(p: &Prepared, o: &Options) -> Res<Launch> {
         .iter()
         .map(|x| x.display().to_string())
         .collect::<Vec<_>>()
-        .join(";");
+        .join(&util::path_sep().to_string());
 
     let features = version::Features {
         demo_user: o.demo,
@@ -474,26 +474,33 @@ pub fn build_launch(p: &Prepared, o: &Options) -> Res<Launch> {
     })
 }
 
-/// Prefer `javaw.exe` (no console window) when it exists.
+/// Prefer the console-less launcher when the platform has one. On Linux and
+/// macOS there is no `javaw`, so `j.exe` is used directly.
 pub fn java_exe(j: &java::Java) -> PathBuf {
-    let javaw = j.home.join("bin").join("javaw.exe");
-    if javaw.exists() {
-        return javaw;
+    if let Some(name) = util::javaw_exe_name() {
+        let javaw = j.home.join("bin").join(name);
+        if javaw.exists() {
+            return javaw;
+        }
     }
     j.exe.clone()
 }
 
-/// With `wait` prefer `java.exe` so the game log lands in the calling console.
+/// With `wait` prefer the console variant so the game log lands in the
+/// calling console. Only Windows has a distinct `javaw.exe`/`java.exe` pair.
 pub fn pick_console_variant(exe: &Path, wait: bool) -> PathBuf {
     if !wait {
         return exe.to_path_buf();
     }
+    let Some(javaw_name) = util::javaw_exe_name() else {
+        return exe.to_path_buf();
+    };
     let name = exe
         .file_name()
         .map(|s| s.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    if name == "javaw.exe" {
-        let java = exe.with_file_name("java.exe");
+    if name == javaw_name.to_ascii_lowercase() {
+        let java = exe.with_file_name(util::java_exe_name());
         if java.exists() {
             return java;
         }

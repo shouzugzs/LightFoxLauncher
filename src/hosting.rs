@@ -79,7 +79,7 @@ pub fn attempt(port: u16) -> Res<HostReport> {
         // by having an external service probe your address, but for now we trust
         // the OS detection (which has been validated as accurate).
         report.notes.insert(0, format!(
-            "✅ IPv6 直连可用！请将地址 {}:{port} 发给朋友。（如果前缀变化请配 DDNS）",
+            "✅ IPv6 直连可用！请将地址 [{}]:{port} 发给朋友（IPv6 必须带方括号）。（如果前缀变化请配 DDNS）",
             report.v6_addresses[0]
         ));
         
@@ -106,7 +106,15 @@ pub fn attempt(port: u16) -> Res<HostReport> {
             // NAT-PMP is worth trying only when UPnP found no gateway or no
             // IGD — if UPnP talked to a router that refused, the same router
             // is the NAT-PMP target and a second refusal adds no information.
-            if matches!(e, crate::upnp::UpnpErr::NoGateway | crate::upnp::UpnpErr::NoIgd) {
+            //
+            // Skip NAT-PMP when a global IPv6 address is available: its retry
+            // ladder can block for over a minute (有多个退避等待), yet in that
+            // case the user already has a working direct-connect path. This
+            // keeps "开服" responsive on the common dual-stack home network
+            // instead of making the user wait for a mapping they don't need.
+            if report.v6_addresses.is_empty()
+                && matches!(e, crate::upnp::UpnpErr::NoGateway | crate::upnp::UpnpErr::NoIgd)
+            {
                 match crate::natpmp::pmp_add_mapping(port, port, crate::upnp::LEASE_SECONDS) {
                     Ok(m) => {
                         let ip = m.external_ip.clone();
@@ -133,11 +141,11 @@ pub fn attempt(port: u16) -> Res<HostReport> {
     }
     
     if report.v6_addresses.is_empty() && report.v4_mapping.is_none() {
-        report.notes.push(
-            "本机既没有可用的全球 IPv6 地址，IPv4 端口映射也未成功；\\
-             朋友可能无法直连。若你的宽带是运营商大内网（CGNAT），\\
-             只能通过中继服务联机，本启动器不提供。".to_string()
-        );
+        report.notes.push(concat!(
+            "本机既没有可用的全球 IPv6 地址，IPv4 端口映射也未成功；",
+            "朋友可能无法直连。若你的宽带是运营商大内网（CGNAT），",
+            "只能通过中继服务联机，本启动器不提供。"
+        ).to_string());
     }
 
     Ok(report)

@@ -8,15 +8,19 @@
 //!
 //! `java::find_system` only looks at `%JAVA_HOME%` and `PATH`, which misses the
 //! very common case of a JDK installed by an installer that never touched either.
-//! This module scans the places JDKs actually land on Windows, probes everything
-//! it finds, and returns a de-duplicated, version-sorted list so the UI can offer
-//! a real choice instead of asking the user to paste a path.
+//! This module scans the places JDKs actually land on each platform (Windows
+//! registry/Program Files, Unix `/usr/lib/jvm` and SDKMAN!, plus `PATH`),
+//! probes everything it finds, and returns a de-duplicated, version-sorted list
+//! so the UI can offer a real choice instead of asking the user to paste a path.
+//! Executable names and the `PATH` separator come from `util`, so the same
+//! scan works on Linux and macOS.
 //!
 //! OWNER: lead.
 
 use std::path::{Path, PathBuf};
 
 use crate::java;
+use crate::util;
 
 /// One discovered runtime.
 #[derive(Debug, Clone, PartialEq)]
@@ -107,6 +111,27 @@ fn vendor_roots() -> Vec<PathBuf> {
             roots.push(p);
         }
     };
+    // Unix JDKs are conventionally installed under a single JVM root; each
+    // child is a full `home` with `bin/java`. Also cover the manual
+    // `/opt` and SDKMAN! layouts.
+    if !cfg!(windows) {
+        for base in [
+            "/usr/lib/jvm",
+            "/usr/lib64/jvm",
+            "/usr/local/lib/jvm",
+            "/opt/java",
+            "/opt/jdk",
+            "/usr/java",
+        ] {
+            push(PathBuf::from(base));
+        }
+        if let Some(home) = crate::util::home_dir() {
+            push(home.join(".sdkman").join("candidates").join("java"));
+            push(home.join(".jdks"));
+            push(home.join(".gradle").join("jdks"));
+        }
+        return roots;
+    }
     for base in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
         if let Some(b) = crate::util::env(base) {
             let b = PathBuf::from(b);
@@ -173,6 +198,9 @@ fn vendor_roots() -> Vec<PathBuf> {
 /// `file_attributes` only (no drive type) and a removable/network drive would
 /// make the scan slow or hang.
 fn fixed_drives() -> Vec<String> {
+    if !cfg!(windows) {
+        return Vec::new();
+    }
     let system = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
     let mut out = Vec::new();
     for letter in b'A'..=b'Z' {
@@ -196,8 +224,11 @@ fn fixed_drives() -> Vec<String> {
     out
 }
 
-/// Read `JavaHome` values out of the JavaSoft registry keys.
+/// Read `JavaHome` values out of the JavaSoft registry keys (Windows only).
 fn registry_homes() -> Vec<PathBuf> {
+    if !cfg!(windows) {
+        return Vec::new();
+    }
     let mut out = Vec::new();
     for key in REG_KEYS.iter().chain(REG_KEYS_HKCU.iter()) {
         let output = std::process::Command::new("reg.exe")
@@ -242,14 +273,21 @@ impl Quiet for std::process::Command {
 }
 
 /// Candidate executable paths under an install root.
+///
+/// Windows prefers `javaw.exe` (no console) but also accepts `java.exe`;
+/// Unix has only `java`.
 fn exes_under(home: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let bin = home.join("bin");
-    for name in ["javaw.exe", "java.exe"] {
+    if let Some(name) = util::javaw_exe_name() {
         let p = bin.join(name);
         if p.is_file() {
             out.push(p);
         }
+    }
+    let p = bin.join(util::java_exe_name());
+    if p.is_file() {
+        out.push(p);
     }
     out
 }
@@ -287,22 +325,29 @@ fn scan_root(root: &Path, out: &mut Vec<PathBuf>, depth: usize) {
     }
 }
 
-/// `true` when `home` looks like a JRE/JDK root (`bin/java.exe` or `bin/javaw.exe`).
+/// `true` when `home` looks like a JRE/JDK root (it has the platform's Java
+/// launcher under `bin/`).
 fn has_java(home: &Path) -> bool {
-    home.join("bin").join("java.exe").is_file() || home.join("bin").join("javaw.exe").is_file()
+    !exes_under(home).is_empty()
 }
 
-/// Every `java.exe` the current PATH resolves to, via `where.exe`.
+/// Every Java launcher the current PATH resolves to.
 ///
 /// A process's own PATH snapshot is what this launcher inherited at launch, so a
 /// JDK installed *after* the launcher started (or from a console whose PATH was
-/// extended) would otherwise be invisible. `where` asks Windows instead.
+/// extended) would otherwise be invisible. `where.exe` asks Windows;
+/// `which -a` does the same job on Unix.
 fn where_java() -> Vec<PathBuf> {
-    let output = std::process::Command::new("where.exe")
-        .arg("java")
-        .creation_flags_quiet()
-        .output();
-    let text = match output {
+    let mut cmd = if cfg!(windows) {
+        let mut c = std::process::Command::new("where.exe");
+        c.arg(util::java_exe_name());
+        c
+    } else {
+        let mut c = std::process::Command::new("which");
+        c.arg("-a").arg(util::java_exe_name());
+        c
+    };
+    let text = match cmd.creation_flags_quiet().output() {
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).to_string(),
         _ => return Vec::new(),
     };
@@ -341,7 +386,7 @@ fn could_hold_jdk(dir: &Path) -> bool {
 /// Probe one candidate root; `None` when it is not a usable runtime.
 fn probe_root(home: &Path, source: &str, managed: bool) -> Option<Found> {
     for exe in exes_under(home) {
-        let probe_target = exe.with_file_name("java.exe");
+        let probe_target = exe.with_file_name(util::java_exe_name());
         let target = if probe_target.is_file() { probe_target } else { exe.clone() };
         if let Ok(major) = java::probe(&target) {
             return Some(Found {
@@ -395,13 +440,15 @@ pub fn scan_all(data_dir: &Path) -> Vec<Found> {
         }
     }
     if let Some(path) = crate::util::env("PATH") {
-        for dir in path.split(';') {
+        for dir in path.split(util::path_sep()) {
             let dir = dir.trim().trim_matches('"');
             if dir.is_empty() {
                 continue;
             }
             let d = PathBuf::from(dir);
-            if d.join("java.exe").is_file() || d.join("javaw.exe").is_file() {
+            let console = d.join(util::java_exe_name());
+            let javaw = util::javaw_exe_name().map(|n| d.join(n));
+            if console.is_file() || javaw.map(|p| p.is_file()).unwrap_or(false) {
                 let home = d.parent().map(Path::to_path_buf).unwrap_or_else(|| d.clone());
                 if let Some(f) = probe_root(&home, "PATH", false) {
                     found.push(f);
@@ -474,7 +521,7 @@ mod tests {
     #[test]
     fn best_for_prefers_the_closest_sufficient_major() {
         let mk = |major: u32, managed: bool, path: &str| Found {
-            exe: PathBuf::from(path).join("bin").join("javaw.exe"),
+            exe: PathBuf::from(path).join("bin").join(util::java_exe_name()),
             home: PathBuf::from(path),
             major,
             source: "test".to_string(),
@@ -490,7 +537,7 @@ mod tests {
     #[test]
     fn best_for_prefers_managed_on_a_tie() {
         let mk = |managed: bool, path: &str| Found {
-            exe: PathBuf::from(path).join("bin").join("javaw.exe"),
+            exe: PathBuf::from(path).join("bin").join(util::java_exe_name()),
             home: PathBuf::from(path),
             major: 17,
             source: "test".to_string(),
@@ -523,6 +570,40 @@ mod tests {
     }
 
     #[test]
+    fn exes_under_uses_platform_executable_names() {
+        let base = std::env::temp_dir().join(format!("lfl-jf-exes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let bin = base.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        assert!(exes_under(&base).is_empty());
+
+        let console = bin.join(util::java_exe_name());
+        std::fs::write(&console, b"x").unwrap();
+        assert_eq!(exes_under(&base), vec![console.clone()]);
+
+        if let Some(name) = util::javaw_exe_name() {
+            let javaw = bin.join(name);
+            std::fs::write(&javaw, b"x").unwrap();
+            assert_eq!(exes_under(&base), vec![javaw, console], "javaw wins on Windows");
+        } else {
+            assert_eq!(exes_under(&base), vec![console], "no javaw on Unix");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The Unix root list must be real directories on a Unix host and never
+    /// include Windows-only `C:\Program Files` paths.
+    #[test]
+    fn vendor_roots_are_platform_appropriate() {
+        let roots = vendor_roots();
+        if !cfg!(windows) {
+            assert!(roots.iter().all(|p| !p.to_string_lossy().contains('\\')));
+        }
+        // Every returned root exists (the helper filters non-directories).
+        assert!(roots.iter().all(|p| p.is_dir()));
+    }
+
+    #[test]
     fn has_java_needs_the_bin_executable() {
         let base = std::env::temp_dir().join(format!("lfl-jf-has-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -532,7 +613,7 @@ mod tests {
         // `bin/` alone is not enough; the executable must be there.
         std::fs::create_dir_all(base.join("bin")).unwrap();
         assert!(!has_java(&base));
-        std::fs::write(base.join("bin").join("java.exe"), b"x").unwrap();
+        std::fs::write(base.join("bin").join(util::java_exe_name()), b"x").unwrap();
         assert!(has_java(&base));
         let _ = std::fs::remove_dir_all(&base);
     }

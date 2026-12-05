@@ -186,14 +186,17 @@ pub fn probe(exe: &Path) -> Res<u32> {
 // find_system
 // ---------------------------------------------------------------------------
 
-/// Path to `bin/javaw.exe` (preferred) or `bin/java.exe` inside `home`.
+/// Path to the Java launcher inside `home/bin`: `javaw.exe` when the
+/// platform has one and it exists, otherwise `java.exe` / `java`.
 fn java_exe_in(home: &Path) -> Option<PathBuf> {
     let bin = home.join("bin");
-    let javaw = bin.join("javaw.exe");
-    if javaw.is_file() {
-        return Some(javaw);
+    if let Some(name) = util::javaw_exe_name() {
+        let javaw = bin.join(name);
+        if javaw.is_file() {
+            return Some(javaw);
+        }
     }
-    let java = bin.join("java.exe");
+    let java = bin.join(util::java_exe_name());
     if java.is_file() {
         return Some(java);
     }
@@ -210,9 +213,12 @@ fn home_of(exe: &Path) -> PathBuf {
 
 /// Best Java installed on the machine with `major >= need_major`.
 ///
-/// Candidates, in order: `%JAVA_HOME%\bin\javaw.exe`, `%JAVA_HOME%\bin\java.exe`,
-/// then every `PATH` directory's `javaw.exe`/`java.exe`. `javaw.exe` is probed
-/// only when its `java.exe` sibling is absent (it reports the same version).
+/// Candidates, in order: the launcher under `$JAVA_HOME/bin`, then every
+/// `PATH` directory's Java launcher. `PATH` is split on the platform's own
+/// separator (`';'` on Windows, `':'` elsewhere), and only executable names
+/// that exist on this OS are considered. On Windows `javaw.exe` is probed via
+/// its `java.exe` sibling when present (identical version, and some shims
+/// refuse to run without a parent console).
 pub fn find_system(need_major: u32) -> Option<Java> {
     let mut candidates: Vec<PathBuf> = Vec::new();
 
@@ -224,23 +230,27 @@ pub fn find_system(need_major: u32) -> Option<Java> {
     }
 
     if let Some(path) = env("PATH") {
-        for dir in path.split(';') {
+        for dir in path.split(util::path_sep()) {
             let dir = dir.trim().trim_matches('"');
             if dir.is_empty() {
                 continue;
             }
             let d = Path::new(dir);
-            let javaw = d.join("javaw.exe");
-            if javaw.is_file() {
-                candidates.push(javaw);
+            if let Some(name) = util::javaw_exe_name() {
+                let javaw = d.join(name);
+                if javaw.is_file() {
+                    candidates.push(javaw);
+                }
             }
-            let java = d.join("java.exe");
+            let java = d.join(util::java_exe_name());
             if java.is_file() {
                 candidates.push(java);
             }
         }
     }
 
+    let console_name = util::java_exe_name();
+    let javaw_name = util::javaw_exe_name();
     let mut seen: Vec<PathBuf> = Vec::new();
     for exe in candidates {
         if seen.contains(&exe) {
@@ -250,10 +260,11 @@ pub fn find_system(need_major: u32) -> Option<Java> {
         // Probe the console variant when present: identical version, and some
         // javaw shims refuse to run without a parent console.
         let probe_target = {
-            let console = exe.with_file_name("java.exe");
-            if exe.file_name().map(|n| n.eq_ignore_ascii_case("javaw.exe")).unwrap_or(false)
-                && console.is_file()
-            {
+            let is_javaw = javaw_name
+                .map(|n| exe.file_name().map(|f| f.eq_ignore_ascii_case(n)).unwrap_or(false))
+                .unwrap_or(false);
+            let console = exe.with_file_name(console_name);
+            if is_javaw && console.is_file() {
                 console
             } else {
                 exe.clone()
@@ -361,7 +372,7 @@ pub fn ensure(dir: &Path, component: &str, need_major: u32) -> Res<Java> {
     let exe = java_exe_in(&home).ok_or_else(|| {
         format!(
             "runtime {component} installed but {} is missing",
-            home.join("bin").join("java.exe").display()
+            home.join("bin").join(util::java_exe_name()).display()
         )
     })?;
     match probe(&exe) {
@@ -451,6 +462,10 @@ fn install(component: &str, home: &Path) -> Res<()> {
     let mut total: u64 = 0;
     let mut dirs = 0usize;
     let mut skipped = 0usize;
+    // Mojang marks executables (bin/java, …) with `executable: true`. On Unix
+    // a freshly downloaded file has no +x bit, so the runtime would be unusable
+    // without applying those modes after the download.
+    let mut executables: Vec<PathBuf> = Vec::new();
 
     for (key, entry) in files {
         // `key` comes from Mojang's runtime manifest. It is a relative path such
@@ -488,6 +503,9 @@ fn install(component: &str, home: &Path) -> Res<()> {
                     }
                 };
                 total = total.saturating_add(size);
+                if entry.get("executable").and_then(|v| v.as_bool()) == Some(true) {
+                    executables.push(dest.clone());
+                }
                 downloads.push(Download::new(url, dest, sha1, size));
             }
             _ => {
@@ -520,11 +538,38 @@ fn install(component: &str, home: &Path) -> Res<()> {
             .map_err(|e| format!("cannot download the Java runtime '{component}': {e}"))?;
     }
 
+    make_executable(&executables)?;
+
     if skipped > 0 {
         info(&format!("java {component}: skipped {skipped} entries without raw downloads"));
     }
     // The marker is written by `ensure` only after a successful probe, so a
     // download that dies here leaves the runtime unmarked and retryable.
+    Ok(())
+}
+
+/// Apply the executable bit to files Mojang marked `executable: true`.
+///
+/// Windows has no such bit and the downloaded `.exe` is already runnable, so
+/// this is a no-op there. On Unix a plain `std::fs::write` leaves 0644 and the
+/// bundled `java` would fail with "Permission denied"; 0755 matches the mode
+/// the vanilla launcher uses.
+fn make_executable(files: &[PathBuf]) -> Res<()> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for p in files {
+            let mut perm = std::fs::metadata(p)
+                .map_err(|e| format!("cannot stat {}: {e}", p.display()))?
+                .permissions();
+            perm.set_mode(0o755);
+            std::fs::set_permissions(p, perm)
+                .map_err(|e| format!("cannot make {} executable: {e}", p.display()))?;
+        }
+    }
     Ok(())
 }
 
@@ -658,7 +703,7 @@ mod tests {
     }
 
     #[test]
-    fn java_exe_in_prefers_javaw() {
+    fn java_exe_in_uses_platform_names() {
         let base = std::env::temp_dir().join(format!("lfl-java-exe-{}", std::process::id()));
         let bin = base.join("bin");
         let _ = std::fs::remove_dir_all(&base);
@@ -666,19 +711,51 @@ mod tests {
 
         assert_eq!(java_exe_in(&base), None, "empty bin has no java");
 
-        std::fs::write(bin.join("java.exe"), b"x").unwrap();
-        assert_eq!(java_exe_in(&base), Some(bin.join("java.exe")));
+        let console = bin.join(util::java_exe_name());
+        std::fs::write(&console, b"x").unwrap();
+        assert_eq!(java_exe_in(&base), Some(console.clone()));
 
-        std::fs::write(bin.join("javaw.exe"), b"x").unwrap();
-        assert_eq!(java_exe_in(&base), Some(bin.join("javaw.exe")), "javaw wins");
+        // Only Windows has a console-less variant that takes precedence.
+        if let Some(name) = util::javaw_exe_name() {
+            let javaw = bin.join(name);
+            std::fs::write(&javaw, b"x").unwrap();
+            assert_eq!(java_exe_in(&base), Some(javaw), "javaw wins");
+        } else {
+            assert_eq!(java_exe_in(&base), Some(console), "no javaw on this platform");
+        }
 
         let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
     fn home_of_strips_bin() {
-        assert_eq!(home_of(Path::new("C:\\jdk\\bin\\java.exe")), PathBuf::from("C:\\jdk"));
-        assert_eq!(home_of(Path::new("java.exe")), PathBuf::from(""));
+        let exe = format!("C:\\jdk\\bin\\{}", util::java_exe_name());
+        assert_eq!(home_of(Path::new(&exe)), PathBuf::from("C:\\jdk"));
+        assert_eq!(home_of(Path::new(util::java_exe_name())), PathBuf::from(""));
+        // Unix paths work too: the last component is the executable.
+        let unix = format!("/opt/jdk/bin/{}", util::java_exe_name());
+        assert_eq!(home_of(Path::new(&unix)), PathBuf::from("/opt/jdk"));
+    }
+
+    /// The Mojang runtime manifest marks executables; on Unix those files must
+    /// gain the executable bit. `make_executable` is a no-op on Windows, so
+    /// this also verifies it never fails there.
+    #[test]
+    fn make_executable_handles_platform() {
+        let dir = std::env::temp_dir().join(format!("lfl-java-chmod-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("java");
+        std::fs::write(&f, b"x").unwrap();
+        make_executable(&[]).unwrap();
+        make_executable(&[f.clone()]).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&f).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o755, "downloaded runtime must be runnable");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // ----------------------------------------------------------- ensure parts
@@ -729,13 +806,13 @@ mod tests {
         std::fs::create_dir_all(&bin).unwrap();
         // The payload is not a real JVM: the marker alone must satisfy `ensure`,
         // which is exactly the fast path a second launch takes.
-        std::fs::write(bin.join("java.exe"), b"not really java").unwrap();
+        std::fs::write(bin.join(util::java_exe_name()), b"not really java").unwrap();
         write_marker(&home.join(MARKER), "java-runtime-gamma", 21);
 
         let j = ensure(&base, "java-runtime-gamma", 17).expect("marker path must work offline");
         assert_eq!(j.major, 21);
         assert_eq!(j.home, home);
-        assert!(j.exe.ends_with("java.exe"));
+        assert!(j.exe.ends_with(util::java_exe_name()));
         assert!(j.exe.is_file());
     }
 
@@ -749,7 +826,7 @@ mod tests {
         let home = base.join("runtime/java-runtime-gamma");
         let bin = home.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
-        std::fs::write(bin.join("java.exe"), b"not really java").unwrap();
+        std::fs::write(bin.join(util::java_exe_name()), b"not really java").unwrap();
 
         if find_system(8).is_none() {
             // Reaching the installer would hit the network; skip instead.
@@ -803,7 +880,11 @@ mod tests {
         let mut dirs = 0usize;
         let mut total = 0u64;
         let mut saw_java = false;
+        let mut saw_executable = false;
         for (key, entry) in files {
+            if entry.get("executable").and_then(|v| v.as_bool()) == Some(true) {
+                saw_executable = true;
+            }
             match entry.get("type").and_then(|v| v.as_str()) {
                 Some("directory") => {
                     dirs += 1;
@@ -835,6 +916,7 @@ mod tests {
         assert!(dirs >= 1, "expected directory entries, got {dirs}");
         assert!(total > 1_000_000, "sizes must be real, got {total}");
         assert!(saw_java, "bin/javaw.exe must be present");
+        assert!(saw_executable, "executable:true entries must be honoured on Unix");
         // Keys use forward slashes, which `install` converts for the filesystem.
         for (key, _) in files {
             assert!(!key.contains('\\'), "keys must use '/': {key}");

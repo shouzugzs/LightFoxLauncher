@@ -1500,7 +1500,7 @@ fn build_launch_page(app: &mut App) {
         // would ever hide it — hence the explicit `SW_HIDE` here.
         app.progress = child(app.hwnd, "msctls_progress32", "", 0, ID_PROGRESS, 0);
         ShowWindow(app.progress, SW_HIDE);
-        app.status = child(app.hwnd, "STATIC", "就绪", DT_LEFT, ID_STATUS, 0);
+        app.status = child(app.hwnd, "STATIC", "就绪", SS_LEFT | SS_ENDELLIPSIS, ID_STATUS, 0);
         app.log = child(
             app.hwnd,
             "EDIT",
@@ -1558,7 +1558,7 @@ fn build_settings_page(app: &mut App) {
             app.hwnd,
             "STATIC",
             "",
-            DT_LEFT,
+            SS_LEFT | SS_ENDELLIPSIS,
             ID_WORKERS_LABEL,
             0,
         );
@@ -1647,7 +1647,7 @@ fn build_tools_page(app: &mut App) {
             ID_TOOL_COPYCMD,
             0,
         );
-        app.tool_info = child(app.hwnd, "STATIC", "", DT_LEFT, ID_TOOL_INFO, 0);
+        app.tool_info = child(app.hwnd, "STATIC", "", SS_LEFT | SS_ENDELLIPSIS, ID_TOOL_INFO, 0);
 
         // Standalone downloader: same engine the game downloads use.
         app.dl_url = child(
@@ -1676,7 +1676,7 @@ fn build_tools_page(app: &mut App) {
         );
         app.dl_start = child(app.hwnd, "BUTTON", "开始下载", WS_TABSTOP, ID_DL_START, 0);
         app.dl_pick = child(app.hwnd, "BUTTON", "…", WS_TABSTOP, ID_DL_PICK, 0);
-        app.dl_status = child(app.hwnd, "STATIC", "", DT_LEFT, ID_DL_STATUS, 0);
+        app.dl_status = child(app.hwnd, "STATIC", "", SS_LEFT | SS_ENDELLIPSIS, ID_DL_STATUS, 0);
         app.tool_log = child(
             app.hwnd,
             "EDIT",
@@ -1749,7 +1749,7 @@ fn build_mods_page(app: &mut App) {
         app.mod_remove = child(app.hwnd, "BUTTON", "删除模组", WS_TABSTOP, ID_MOD_REMOVE, 0);
         app.mod_open = child(app.hwnd, "BUTTON", "打开模组目录", WS_TABSTOP, ID_MOD_OPEN, 0);
         app.mod_deps = child(app.hwnd, "BUTTON", "检查依赖", WS_TABSTOP, ID_MOD_DEPS, 0);
-        app.mod_hint = child(app.hwnd, "STATIC", "", DT_LEFT, ID_MOD_HINT, 0);
+        app.mod_hint = child(app.hwnd, "STATIC", "", SS_LEFT | SS_ENDELLIPSIS, ID_MOD_HINT, 0);
         app.mod_list = child(
             app.hwnd,
             "LISTBOX",
@@ -1797,8 +1797,8 @@ fn build_search_page(app: &mut App) {
             0,
         );
         app.dl_core_btn = child(app.hwnd, "BUTTON", "下载核心", WS_TABSTOP, ID_DL_CORE_BTN, 0);
-        app.dl_core_status = child(app.hwnd, "STATIC", "", DT_LEFT, ID_DL_CORE_STATUS, 0);
-        app.dl_loader_status = child(app.hwnd, "STATIC", "", DT_LEFT, ID_DL_LOADER_STATUS, 0);
+        app.dl_core_status = child(app.hwnd, "STATIC", "", SS_LEFT | SS_ENDELLIPSIS, ID_DL_CORE_STATUS, 0);
+        app.dl_loader_status = child(app.hwnd, "STATIC", "", SS_LEFT | SS_ENDELLIPSIS, ID_DL_LOADER_STATUS, 0);
         // Channel picker: releases by default, snapshots/betas on request.
         app.core_channel_box = child(
             app.hwnd,
@@ -1823,7 +1823,7 @@ fn build_search_page(app: &mut App) {
         );
         app.srch_btn = child(app.hwnd, "BUTTON", "搜索", WS_TABSTOP, ID_SRCH_BTN, 0);
         app.srch_dl = child(app.hwnd, "BUTTON", "下载选中", WS_TABSTOP, ID_SRCH_DL, 0);
-        app.srch_status = child(app.hwnd, "STATIC", "输入关键词搜索 Modrinth", DT_LEFT, ID_SRCH_STATUS, 0);
+        app.srch_status = child(app.hwnd, "STATIC", "输入关键词搜索 Modrinth", SS_LEFT | SS_ENDELLIPSIS, ID_SRCH_STATUS, 0);
         app.srch_list = child(
             app.hwnd,
             "LISTBOX",
@@ -1857,7 +1857,7 @@ fn build_version_page(app: &mut App) {
         app.ver_refresh = child(app.hwnd, "BUTTON", "刷新", WS_TABSTOP, ID_VER_REFRESH, 0);
         app.ver_mods_btn = child(app.hwnd, "BUTTON", "管理模组", WS_TABSTOP, ID_VER_MODS, 0);
         app.ver_fix_btn = child(app.hwnd, "BUTTON", "补全文件", WS_TABSTOP, ID_VER_FIX, 0);
-        app.ver_info = child(app.hwnd, "STATIC", "", DT_LEFT, ID_VER_INFO, 0);
+        app.ver_info = child(app.hwnd, "STATIC", "", SS_LEFT | SS_ENDELLIPSIS, ID_VER_INFO, 0);
         app.ver_modlist = child(
             app.hwnd,
             "LISTBOX",
@@ -1868,7 +1868,7 @@ fn build_version_page(app: &mut App) {
         );
         app.ver_delete = child(app.hwnd, "BUTTON", "删除所选", WS_TABSTOP, ID_VER_DELETE, 0);
         app.ver_clone = child(app.hwnd, "BUTTON", "克隆所选", WS_TABSTOP, ID_VER_CLONE, 0);
-        app.ver_status = child(app.hwnd, "STATIC", "", DT_LEFT, ID_VER_STATUS, 0);
+        app.ver_status = child(app.hwnd, "STATIC", "", SS_LEFT | SS_ENDELLIPSIS, ID_VER_STATUS, 0);
         app.ver_list = child(
             app.hwnd,
             "LISTBOX",
@@ -1916,7 +1916,7 @@ fn build_notify_page(app: &mut App) {
         );
         app.notify_mark_all = child(app.hwnd, "BUTTON", "全部已读", WS_TABSTOP, ID_NOTIFY_MARK_ALL, 0);
         app.notify_open = child(app.hwnd, "BUTTON", "打开下载页", WS_TABSTOP, ID_NOTIFY_OPEN, 0);
-        app.notify_status = child(app.hwnd, "STATIC", "", DT_LEFT, ID_NOTIFY_STATUS, 0);
+        app.notify_status = child(app.hwnd, "STATIC", "", SS_LEFT | SS_ENDELLIPSIS, ID_NOTIFY_STATUS, 0);
         app.notify_list = child(
             app.hwnd,
             "LISTBOX",
@@ -1973,7 +1973,7 @@ fn build_host_page(app: &mut App) {
             ID_HOST_ADDR,
             0,
         );
-        app.host_status = child(app.hwnd, "STATIC", "", DT_LEFT, ID_HOST_STATUS, 0);
+        app.host_status = child(app.hwnd, "STATIC", "", SS_LEFT | SS_ENDELLIPSIS, ID_HOST_STATUS, 0);
         // Room-code row: a code box the user reads/writes, plus the three
         // actions that turn a code into a connection.
         app.host_room = child(
@@ -2039,7 +2039,7 @@ where
         return;
     }
     app.host_port_busy.store(port as u32, std::sync::atomic::Ordering::SeqCst);
-    set_host_status(app, "正在处理…（UPnP/防火墙最多需要约 30 秒）");
+    set_host_status(app, "正在处理…（检测网络约 1 秒；开服含防火墙/UPnP，可能需 10-30 秒）");
     enable_host_buttons(app, false);
     let q = app.host_q.clone();
     let hwnd_val = app.hwnd as usize;
@@ -2156,7 +2156,13 @@ fn host_done(app: &mut App) {
         Err(p) => p.into_inner().take(),
     };
     let Some(msg) = msg else { return };
-    let port = host_port_of(app);
+    // Render with the port the worker actually used, not the current box
+    // value: the user can edit the box while a detection is in flight, and a
+    // stale/new port here would label the returned addresses incorrectly.
+    let port = {
+        let p = app.host_port_busy.load(std::sync::atomic::Ordering::SeqCst);
+        if p == 0 { host_port_of(app) } else { p as u16 }
+    };
 
     // Which parts of the page this result may rewrite.
     let (report, may_set_addr, forced_addr) = match msg {
@@ -2518,6 +2524,8 @@ fn build_controls(app: &mut App) {
     app.font_bold = make_font(-15, FW_BOLD);
     // Published for the section headings, which are drawn on every repaint.
     set_bold_font(app.font_bold);
+    // Owner-drawn buttons read this instead of inheriting the parent's DC font.
+    set_btn_font(app.font_ui, app.font_bold);
     app.font_log = make_font(-13, FW_NORMAL);
     // One brush for every control background; Win32 paints with it for the
     // lifetime of the window, so it must never be deleted while we run.
@@ -2589,6 +2597,20 @@ fn build_controls(app: &mut App) {
             app.tool_copy,
             app.dl_start,
             app.dl_pick,
+            // 通知 page actions. Without these the three buttons kept Windows'
+            // grey Win95 face next to the themed controls on the same card.
+            app.notify_check,
+            app.notify_mark_all,
+            app.notify_open,
+            // 联机 page actions — the whole page used to be unskinned, which is
+            // why its buttons read as a different application from the rest.
+            app.host_detect,
+            app.host_open,
+            app.host_close,
+            app.host_copy,
+            app.host_room_new,
+            app.host_room_join,
+            app.host_room_copy,
         ]);
     }
 
@@ -3067,9 +3089,22 @@ fn layout(app: &App) {
                 let bottom = page_bottom(ch) - CARD_PAD;
                 let info_top = bottom - 20;
                 let half = (cw_in - GAP) / 2;
-                MoveWindow(app.ver_list, cx, lt, half, bottom - lt, 1);
-                MoveWindow(app.ver_modlist, cx + half + GAP, lt, half, info_top - lt - 4, 1);
-                MoveWindow(app.ver_info, cx + half + GAP, info_top, half, 20, 1);
+                // Inset each list inside its card by CARD_PAD. They used to sit
+                // at the card's exact rectangle, so the list's square outline
+                // and the card's rounded border drew on top of each other —
+                // the "框和画错位" double edge. Now each card reads as a panel
+                // containing a list.
+                let ix = CARD_PAD;
+                MoveWindow(app.ver_list, cx + ix, lt + ix, half - 2 * ix, bottom - lt - 2 * ix, 1);
+                MoveWindow(
+                    app.ver_modlist,
+                    cx + half + GAP + ix,
+                    lt + ix,
+                    half - 2 * ix,
+                    info_top - lt - 4 - ix,
+                    1,
+                );
+                MoveWindow(app.ver_info, cx + half + GAP + ix, info_top, half - 2 * ix, 20, 1);
             }
             4 => {
                 // Settings: one card, a heading band and three rows, then the list.
@@ -3160,13 +3195,26 @@ fn layout(app: &App) {
                 MoveWindow(app.host_room, cx + 334, b2, 140, ROW_H, 1);
                 // Room registry override, on the same row as the code it serves.
                 MoveWindow(app.host_server, cx + 482, b2, cw_in - 482, ROW_H, 1);
-                let card_bottom = card_end(top, 3, true);
+                // Only two control rows actually exist (actions, then room
+                // codes). The old `card_end(top, 3, ...)` reserved a third,
+                // empty row and left a 38 px dead strip below the fields.
+                let card_bottom = card_end(top, 2, true);
 
                 let lt = card_bottom + CARD_PAD;
                 let lh = (page_bottom(ch) - lt - CARD_PAD).max(80);
                 let half = (cw_in - GAP) / 2;
-                MoveWindow(app.host_addr, cx, lt, half, lh, 1);
-                MoveWindow(app.host_info, cx + half + GAP, lt, half, lh, 1);
+                // Inset the panels inside their cards (same treatment as the
+                // 版本 page) so the two borders do not sit on top of each other.
+                let ix = CARD_PAD;
+                MoveWindow(app.host_addr, cx + ix, lt + ix, half - 2 * ix, lh - 2 * ix, 1);
+                MoveWindow(
+                    app.host_info,
+                    cx + half + GAP + ix,
+                    lt + ix,
+                    half - 2 * ix,
+                    lh - 2 * ix,
+                    1,
+                );
             }
             // `show_tab` clamps to TABS-1, so this is unreachable in practice;
             // it exists so adding a page without a layout branch is a compile
@@ -3337,6 +3385,12 @@ fn apply_theme(app: &mut App, index: usize, persist: bool) {
         app.card_brush = CreateSolidBrush(card);
         app.bg_brush = CreateSolidBrush(bg);
 
+        // Paint the Windows title bar in the same palette instead of leaving
+        // the default white strip above the dark window.
+        if !app.hwnd.is_null() {
+            set_caption_color(app.hwnd, bg, ink);
+        }
+
         BTN_THEME = BtnTheme {
             bg,
             card,
@@ -3425,6 +3479,22 @@ static mut BTN_THEME: BtnTheme = BtnTheme {
 /// never has to guess from a control id.
 static mut PRIMARY_BTN: HWND = std::ptr::null_mut();
 
+/// The UI font used to draw owner-drawn button labels.
+///
+/// `WM_DRAWITEM` hands us the parent's DC with an arbitrary font selected (the
+/// last one `paint()` happened to use), so the label metrics used to vary from
+/// button to button. Set once at startup alongside `BTN_THEME`.
+static mut BTN_FONT: HFONT = std::ptr::null_mut();
+/// Bold variant, used only for the primary (accent-filled) button.
+static mut BTN_FONT_BOLD: HFONT = std::ptr::null_mut();
+
+fn set_btn_font(f: HFONT, bold: HFONT) {
+    unsafe {
+        BTN_FONT = f;
+        BTN_FONT_BOLD = bold;
+    }
+}
+
 /// Paint one owner-drawn button: rounded face, subtle border, centred label.
 ///
 /// Called from the parent's `WM_DRAWITEM` handler, so it only touches the `HDC`
@@ -3488,6 +3558,12 @@ unsafe fn paint_button(
     let w = wide(text);
     SetTextColor(hdc, color);
     SetBkMode(hdc, TRANSPARENT);
+    // The owner-drawn button gets the parent's DC, whose font is whatever the
+    // last paint step selected — not necessarily the UI font we want. Select
+    // it here and restore it, so every button (skinned or newly skinned) draws
+    // its label with the same metrics instead of inheriting a stray bold font.
+    let face_font = if primary { BTN_FONT_BOLD } else { BTN_FONT };
+    let prev_font = SelectObject(hdc, face_font as HGDIOBJ);
     DrawTextW(
         hdc,
         w.as_ptr(),
@@ -3495,6 +3571,7 @@ unsafe fn paint_button(
         &mut tr,
         DT_CENTER | DT_SINGLELINE | DT_VCENTER,
     );
+    SelectObject(hdc, prev_font);
 }
 
 /// Mark `h` as the primary (accent-filled) button.
@@ -3555,8 +3632,12 @@ fn draw_text(hdc: HDC, text: &str, mut r: RECT, fmt: UINT, color: u32) {
 /// A section heading with a short accent tick before the text.
 fn section_head(hdc: HDC, r: RECT, text: &str, color: u32, accent: u32) {
     unsafe {
-        SelectObject(hdc, BOLD_FONT as HGDIOBJ);
+        // Save and restore the font we inherited. `paint()` draws the heading
+        // first and the hint lines afterwards with `font_ui`; leaving BOLD_FONT
+        // selected made every subsequent hint on the page render in bold.
+        let prev = SelectObject(hdc, BOLD_FONT as HGDIOBJ);
         draw_text(hdc, text, r, DT_LEFT | DT_SINGLELINE | DT_VCENTER, color);
+        SelectObject(hdc, prev);
         round_fill(
             hdc,
             RECT { left: r.left - 7, top: r.top + 6, right: r.left - 4, bottom: r.bottom - 8 },
@@ -3767,6 +3848,17 @@ fn outline_inputs(app: &App, hdc: HDC) {
             if h.is_null() || IsWindowVisible(h) == 0 {
                 continue;
             }
+            // An empty read-only label (e.g. the version info line before a
+            // version is selected) must not get an outline: a bordered blank
+            // strip reads as a broken control. Only skip STATICs — edits and
+            // lists keep their border even when empty, since they are inputs.
+            let mut cls = [0u16; 16];
+            let n = GetClassNameW(h, cls.as_mut_ptr(), cls.len() as i32);
+            if n > 0 && String::from_utf16_lossy(&cls[..n as usize]).eq_ignore_ascii_case("Static")
+                && window_text(h).is_empty()
+            {
+                continue;
+            }
             let mut r = RECT::default();
             if GetWindowRect(h, &mut r) == 0 {
                 continue;
@@ -3806,61 +3898,73 @@ fn card(hdc: HDC, r: RECT, app: &App) {
     }
 }
 
-/// The LightFox mark — a fox-head silhouette drawn from vector geometry.
+/// The LightFox pixel logo (fox-logo.svg), a 16x16 grid.
 ///
-/// No image asset ships with the launcher, so the glyph is a small polygon that
-/// reads as a fox at 30 px (the header mark) and at 64 px (the taskbar icon):
-/// two pointed ears, a wide cheek, a chin, and a lighter muzzle.
-///
-/// `w`/`h` are the target box; the 0..100 normalised silhouette is scaled to fit.
-fn draw_fox(hdc: HDC, r: RECT, fill: u32, hi: u32) {
+/// `D` = outline, `W` = body, `B` = accent detail, `L` = light detail, `.` =
+/// transparent. The shape is fixed; colours are supplied by the caller so the
+/// same mark can follow the current theme. Each cell is drawn as one filled
+/// rectangle, scaled to the target box — no image decoder, no external asset.
+const FOX_PIXELS: [&[u8; 16]; 16] = [
+    b"................",
+    b"..D..........D..",
+    b".DWD........DWD.",
+    b".DWBD......DBWD.",
+    b".DWWBD....DBWWD.",
+    b".DWWWBD..DBWWWD.",
+    b".DWWWWBDDBWWWWD.",
+    b".DWWWWWWWWWWWWD.",
+    b"DWWWWWWWWWWWWWWD",
+    b"DWWBWWWWWWWBWWWD",
+    b"DWWBWWWWWWWBWWWD",
+    b"DWWWWWWWWWWWWWWD",
+    b".DWWWWLLWWWWWWD.",
+    b"..DDWWWWWWWWDD..",
+    b"....DDDDDDDD....",
+    b"................",
+];
+
+/// Draw the pixel fox into `r`. `outline`/`body`/`detail`/`light` are the four
+/// palette slots, in the same order as the SVG's `#1b2a4a`/`#f4f8ff`/`#6fc3ff`/
+/// `#bfe0ff`. Passing the SVG's own colours reproduces the asset exactly;
+/// passing theme colours makes it follow the palette.
+fn draw_fox_pixels(hdc: HDC, r: RECT, outline: u32, body: u32, detail: u32, light: u32) {
     unsafe {
-        let w = (r.right - r.left) as f64;
-        let h = (r.bottom - r.top) as f64;
-        let px = |x: f64| r.left + (x * w / 100.0).round() as i32;
-        let py = |y: f64| r.top + (y * h / 100.0).round() as i32;
-        let pt = |x: f64, y: f64| POINT { x: px(x), y: py(y) };
-        let body = [
-            pt(12.0, 6.0), pt(27.0, 40.0), pt(37.0, 30.0), pt(50.0, 35.0),
-            pt(63.0, 30.0), pt(73.0, 40.0), pt(88.0, 6.0), pt(79.0, 52.0),
-            pt(62.0, 88.0), pt(50.0, 95.0), pt(38.0, 88.0), pt(21.0, 52.0),
-        ];
-        let brush = GetStockObject(DC_BRUSH);
-        let oldb = SelectObject(hdc, brush);
-        let pen = GetStockObject(DC_PEN);
-        let oldp = SelectObject(hdc, pen);
-        SetDCBrushColor(hdc, fill);
-        SetDCPenColor(hdc, fill);
-        Polygon(hdc, body.as_ptr(), body.len() as i32);
-        // Inner ears and muzzle, a shade brighter, so the face has depth.
-        SetDCBrushColor(hdc, hi);
-        SetDCPenColor(hdc, hi);
-        let le = [pt(17.0, 16.0), pt(26.0, 38.0), pt(31.0, 22.0)];
-        let re = [pt(83.0, 16.0), pt(74.0, 38.0), pt(69.0, 22.0)];
-        Polygon(hdc, le.as_ptr(), le.len() as i32);
-        Polygon(hdc, re.as_ptr(), re.len() as i32);
-        let mz = [pt(50.0, 60.0), pt(41.0, 87.0), pt(59.0, 87.0)];
-        Polygon(hdc, mz.as_ptr(), mz.len() as i32);
-        SelectObject(hdc, oldp);
-        SelectObject(hdc, oldb);
+        let old = SelectObject(hdc, GetStockObject(DC_BRUSH));
+        let cell_w = (r.right - r.left) as f64 / 16.0;
+        let cell_h = (r.bottom - r.top) as f64 / 16.0;
+        for (y, row) in FOX_PIXELS.iter().enumerate() {
+            for (x, &p) in row.iter().enumerate() {
+                let color = match p {
+                    b'D' => outline,
+                    b'W' => body,
+                    b'B' => detail,
+                    b'L' => light,
+                    _ => continue, // transparent
+                };
+                let left = r.left + (x as f64 * cell_w).round() as i32;
+                let top = r.top + (y as f64 * cell_h).round() as i32;
+                let right = r.left + ((x + 1) as f64 * cell_w).round() as i32;
+                let bottom = r.top + ((y + 1) as f64 * cell_h).round() as i32;
+                SetDCBrushColor(hdc, color);
+                FillRect(hdc, &RECT { left, top, right, bottom }, GetStockObject(DC_BRUSH));
+            }
+        }
+        SelectObject(hdc, old);
     }
 }
 
-/// The silhouette alone, for the icon's transparency mask (caller sets colour).
+/// Theme-coloured fox for the brand band and icons: outline follows the
+/// background, body uses the accent, details are lighter accents.
+fn draw_fox(hdc: HDC, r: RECT, fill: u32, hi: u32) {
+    // A dark outline keeps the light body readable on the accent tile.
+    let outline = rgb(0x1b, 0x2a, 0x4a);
+    draw_fox_pixels(hdc, r, outline, fill, hi, rgb(0xbf, 0xe0, 0xff));
+}
+
+/// The silhouette alone, for the icon's transparency mask. Every non-empty
+/// pixel becomes opaque so the transparent grid cells stay see-through.
 fn draw_fox_silhouette(hdc: HDC, r: RECT) {
-    unsafe {
-        let w = (r.right - r.left) as f64;
-        let h = (r.bottom - r.top) as f64;
-        let px = |x: f64| r.left + (x * w / 100.0).round() as i32;
-        let py = |y: f64| r.top + (y * h / 100.0).round() as i32;
-        let pt = |x: f64, y: f64| POINT { x: px(x), y: py(y) };
-        let body = [
-            pt(12.0, 6.0), pt(27.0, 40.0), pt(37.0, 30.0), pt(50.0, 35.0),
-            pt(63.0, 30.0), pt(73.0, 40.0), pt(88.0, 6.0), pt(79.0, 52.0),
-            pt(62.0, 88.0), pt(50.0, 95.0), pt(38.0, 88.0), pt(21.0, 52.0),
-        ];
-        Polygon(hdc, body.as_ptr(), body.len() as i32);
-    }
+    draw_fox_pixels(hdc, r, 0, 0, 0, 0);
 }
 
 /// Build a transparent fox `HICON` of `size`×`size` from the same geometry.
@@ -4053,20 +4157,14 @@ fn paint_chrome(app: &App, hdc: HDC, rc: RECT) {
             DT_LEFT | DT_SINGLELINE | DT_VCENTER,
             app.dim,
         );
-        // Version as a pill, right-aligned — the demo's `ver-badge`.
+        // Version mark, right-aligned. The old pill background read as a
+        // drop shadow under the text, so it is gone — just the accent label.
         let vtext = format!("v{VERSION}");
         let vw = 76;
-        round_fill(
-            hdc,
-            RECT { left: rc.right - PAD - vw, top: 20, right: rc.right - PAD, bottom: 38 },
-            9,
-            app.raised,
-            Some(app.line),
-        );
         draw_text(
             hdc,
             &vtext,
-            RECT { left: rc.right - PAD - vw, top: 20, right: rc.right - PAD - 8, bottom: 38 },
+            RECT { left: rc.right - PAD - vw, top: 20, right: rc.right - PAD, bottom: 38 },
             DT_RIGHT | DT_SINGLELINE | DT_VCENTER,
             app.accent,
         );
@@ -4437,7 +4535,7 @@ fn paint(app: &App) {
                 // 联机 was the one page with no painting at all: the buttons sat
                 // straight on the background with no card, no heading and no
                 // framing, which is why it read as unfinished next to the others.
-                let card_bottom = card_end(top, 3, true);
+                let card_bottom = card_end(top, 2, true);
                 card(hdc, RECT { left: page_x(), top, right, bottom: card_bottom }, app);
                 section_head(
                     hdc,

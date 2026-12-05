@@ -1,7 +1,9 @@
 # LightFoxLauncher — module contract (frozen interfaces)
 
-Zero-dependency Rust Minecraft launcher for Windows. **No external crates. No new `[dependencies]`.**
-Toolchain: stable 1.95.0, target `x86_64-pc-windows-msvc`. Edition 2021.
+Zero-dependency Rust Minecraft launcher; the GUI is Windows-only, the library and CLI are portable.
+**No external crates. No new `[dependencies]`.**
+Toolchain: stable 1.95.0, primary target `x86_64-pc-windows-msvc`; `x86_64-unknown-linux-gnu` is
+type-checked by `scripts/cross-check.ps1`. Edition 2021.
 
 Product: **LightFoxLauncher** (window title, CLI `-V`, help header); CLI binary `LFL.exe`, GUI binary
 `LFL-gui.exe`, crate/package `lightfox`. The short tag `LFL` is used only for JVM arguments and
@@ -17,7 +19,9 @@ copyright assignment in `docs/CAA.md`.
 1. `use crate::util::{Res, ...};` — all fallible fns return `Res<T> = Result<T, String>`; errors are
    human-readable and name the file/URL involved.
 2. Do **not** change signatures in this document. Internal helpers are yours.
-3. Do not edit files you do not own. Do not touch `Cargo.toml`, `src/main.rs`, `src/util.rs`.
+3. Do not edit files you do not own. Do not touch `Cargo.toml`, `src/main.rs`, `src/util.rs`
+   (the platform helpers in `util` were updated by the lead for Linux/macOS support; their
+   signatures are listed below and remain frozen).
 4. Every module ends with `#[cfg(test)] mod tests { ... }`; `cargo test` must stay green.
 5. Only `unsafe` allowed is documented Win32 FFI (`#[link(name=...)] extern "system"`).
    Never `unsafe` for memory shortcuts in pure-Rust code.
@@ -198,13 +202,36 @@ at the CLI. The **library** is portable, and three modules carry the seams — e
 
 | Module | Windows | Other platforms |
 |---|---|---|
-| `net` | WinHTTP: HTTPS, proxies, redirects | `std::net::TcpStream`, HTTP/1.1, `chunked`, `Range`; `https://` is an explicit error |
+| `net` | WinHTTP: HTTPS, proxies, redirects | `std::net::TcpStream`, HTTP/1.1, `chunked`, `Range`; `https://` is an explicit error (see "Known boundary" below) |
 | `firewall` | `netsh advfirewall` rules | `add_rule` → `Ok(false)`, `remove_rule` → `Ok(())`, `rule_exists` → `false` |
 | `hostnet` | `GetAdaptersAddresses` | empty `HostNet` (the page says "no addresses found") |
 
 `java::PLATFORM` selects the runtime-manifest key per target. `scripts/cross-check.ps1` asserts all
-of the above and runs `cargo check --all-targets --target <foreign>`; a full foreign *link* needs a
-cross linker, and the script reports that as `skipped`, never as a pass.
+of the above, guards the cfg-driven platform helpers and runs
+`cargo check --all-targets --target <foreign>`; a full foreign *link* needs a cross linker, and the
+script reports that as `skipped`, never as a pass.
+
+Platform-dependent values are **never hard-coded in shared logic**:
+
+| Helper | Windows | Linux | macOS |
+|---|---|---|---|
+| `util::os_name()` | `windows` | `linux` | `osx` |
+| `util::os_arch()` | `x64` / `x86` | `x64` / `x86` / `arm64` | `arm64` on aarch64 |
+| `util::os_version()` | `10.0` | `""` | `""` |
+| `util::path_sep()` | `';'` | `':'` | `':'` |
+| `util::java_exe_name()` | `java.exe` | `java` | `java` |
+| `util::javaw_exe_name()` | `Some("javaw.exe")` | `None` | `None` |
+
+`launcher` builds `-cp` with `util::path_sep()`; `java` splits `PATH` with it, resolves the
+platform executable name, and applies mode `0755` to runtime files Mojang marks `executable:true`
+on Unix; `libraries` resolves natives via `native_os_tags()` (`windows`, `linux`, `macos`/`osx`)
+and `is_ours_for`; `zip` flattens `.dll`, `.exe`, `.so`, `.so.N`, `.dylib` and `.jnilib`.
+`version::os_version_matches` must reject every version-gated rule when `os_version()` is empty.
+
+**Known boundary:** the non-Windows `net` backend has no TLS, so `https://` URLs (all Mojang
+endpoints) fail there with an explicit error. Windows uses WinHTTP and is unaffected. Wiring a TLS
+backend for Unix is a separate change; until then, off-Windows builds can type-check, run their unit
+tests and drive plain-`http://` mirrors, but cannot download from Mojang directly.
 
 ## src/notify.rs (lead)
 
@@ -295,9 +322,12 @@ pub fn mkdirs(p: &Path) -> Res<()>;
 pub fn file_size(p: &Path) -> u64;            // 0 when missing
 pub fn human_size(n: u64) -> String;          // "512 B" "1 KB" "3.0 MB" "2.00 GB"
 pub fn exe_dir() -> PathBuf;
-pub fn os_name() -> &'static str;             // "windows"
-pub fn os_arch() -> &'static str;             // "x64"
-pub fn os_version() -> &'static str;          // "10.0"
+pub fn os_name() -> &'static str;             // cfg: "windows" | "linux" | "osx"
+pub fn os_arch() -> &'static str;             // cfg: "x64" | "x86" | "arm64"
+pub fn os_version() -> &'static str;          // "10.0" on Windows, "" elsewhere
+pub fn path_sep() -> char;                    // ';' on Windows, ':' elsewhere
+pub fn java_exe_name() -> &'static str;       // "java.exe" | "java"
+pub fn javaw_exe_name() -> Option<&'static str>; // Some("javaw.exe") on Windows only
 pub fn now_ms() -> u128;
 pub fn is_absolute_win(s: &str) -> bool;
 ```
@@ -443,8 +473,10 @@ pub struct Classpath { pub entries: Vec<PathBuf>, pub natives_dir: PathBuf, pub 
 pub fn prepare(dir: &Path, v: &version::Version) -> Res<Classpath>;
 ```
 - Downloads every rule-allowed library artifact to `<dir>/libraries/<downloads.artifact.path>`.
-- Extracts allowed natives classifiers for `os_name=windows`, `os_arch=x64` (legacy `natives`
-  mapping substituted `${arch}`→`64`) into `<dir>/versions/<id>/natives` via `zip::extract`.
+- Extracts the natives classifier for **the running OS and arch** (`native_os_tags()` =
+  `windows` / `linux` / `macos`+`osx`; legacy `natives` mapping substitutes `${arch}` →
+  `legacy_arch()`) into `<dir>/versions/<id>/natives` via `zip::extract`. Foreign-OS and foreign-arch
+  bundles are dropped, never put on the classpath.
 - Ensures `<dir>/versions/<id>/<client.jar or id.jar>` exists (from `Version::client`).
 - Returns ordered classpath (library order) ending with the client jar.
 - Honours `extract.exclude`.
@@ -466,17 +498,19 @@ Return count of objects present after the call. Legacy (`<dir>/assets/virtual/<i
 ```rust
 pub struct Java { pub exe: PathBuf, pub home: PathBuf, pub major: u32 }
 pub fn probe(exe: &Path) -> Res<u32>;                 // run `exe -version`, parse major from stderr+stdout
-pub fn find_system(need_major: u32) -> Option<Java>;  // %JAVA_HOME%\bin\javaw.exe, then PATH javaw/java
+pub fn find_system(need_major: u32) -> Option<Java>;  // $JAVA_HOME/bin/<platform java>, then PATH (split on util::path_sep())
 pub fn ensure(dir: &Path, component: &str, need_major: u32) -> Res<Java>;
 ```
 `ensure`: prefer a Mojang JRE already installed at `<dir>/runtime/<component>`; else accept system
 Java ≥ need_major; else install the Mojang component:
 `https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json`
-→ `all["windows-x64"][component][0]["manifest"]["url"]` → `files` map; each `type=="file"` entry has
+→ `all[PLATFORM][component][0]["manifest"]["url"]` where `PLATFORM = java::PLATFORM` → `files` map; each `type=="file"` entry has
 `downloads.raw.{url,sha1,size}` and is written to `<dir>/runtime/<component>/<key>` (with
-`type=="directory"` creating the dir; `executable` flag ignored). Skip `*_*.lzma`-only entries — raw
-is always present. ~87 MB. Progress through `net::download_many` in batches; verify sha1.
-Return `Java { exe: <home>/bin/javaw.exe (fallback java.exe), home, major }`; create a marker
+`type=="directory"` creating the dir). Files marked `executable:true` get mode `0755` on Unix
+via `make_executable`; Windows has no such bit. Skip `*_*.lzma`-only entries — raw is always
+present. ~87 MB. Progress through `net::download_many` in batches; verify sha1.
+Return `Java { exe: <home>/bin/<util::java_exe_name()>, home, major }` (Windows prefers `javaw.exe`);
+create a marker
 `<home>/.lfl-ok` (contents = component) so later runs skip verification work.
 
 ## src/javafind.rs
@@ -487,11 +521,13 @@ pub fn scan_all(data_dir: &Path) -> Vec<Found>;          // newest major first, 
 pub fn best_for(found: &[Found], need: u32) -> Option<&Found>;
 ```
 
-`scan_all` looks for runtimes this launcher installed, then `%JAVA_HOME%`, then `where.exe java`
-plus every `PATH` entry, then the JavaSoft registry keys (HKLM, HKCU and the 32-bit WOW6432Node
-view), then the vendor install roots. Every candidate is probed with `java -probe`-style version
-parsing; a directory is only *read* when its name says it could hold a runtime
-(`could_hold_jdk`), and it is only *reported* when it contains `bin/java.exe` (`has_java`).
+`scan_all` looks for runtimes this launcher installed, then `JAVA_HOME`, then the platform's
+PATH resolver (`where.exe` on Windows, `which -a` on Unix) plus every `PATH` entry split on
+`util::path_sep()`, then Windows-only JavaSoft registry keys, then the vendor install roots
+(Windows `Program Files` layouts, or `/usr/lib/jvm`, `/opt/java`, SDKMAN! and Gradle JDK caches
+on Unix). Every candidate is probed with `java -probe`-style version parsing; a directory is only
+*read* when its name says it could hold a runtime (`could_hold_jdk`), and it is only *reported*
+when it contains the platform's `bin/<util::java_exe_name()>` (`has_java`).
 
 The walk is bounded to 3 levels under a fixed list of roots and **never** walks the whole disk: a
 full-volume scan would spend minutes on I/O and find nothing a targeted list misses. This is a

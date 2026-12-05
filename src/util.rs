@@ -253,22 +253,65 @@ pub fn exe_dir() -> PathBuf {
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
 }
 
-/// `"windows"` — the only platform this launcher supports.
+/// The OS spelling Mojang uses in `rules[].os.name`: `"windows"`,
+/// `"linux"` or `"osx"`. It must describe the *running* platform, not the
+/// one the binary happened to be showcased on: version JSONs gate LWJGL natives
+/// and platform-specific arguments on this value, so a hard-coded answer makes
+/// every non-Windows build select the wrong libraries.
 pub fn os_name() -> &'static str {
-    "windows"
+    if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "osx"
+    } else {
+        "linux"
+    }
 }
 
-/// `"x64"` on 64-bit Windows builds.
+/// The arch spelling Mojang uses in `rules[].os.arch`: `"x64"`, `"x86"`
+/// or `"arm64"`. `target_pointer_width` alone would report aarch64 as x64,
+/// so the arch is derived from `target_arch` first.
 pub fn os_arch() -> &'static str {
-    if cfg!(target_pointer_width = "64") {
+    if cfg!(target_arch = "x86_64") {
+        "x64"
+    } else if cfg!(target_arch = "x86") {
+        "x86"
+    } else if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else if cfg!(target_pointer_width = "64") {
         "x64"
     } else {
         "x86"
     }
 }
 
+/// `rules[].os.version` is matched as a loose prefix (see
+/// `version::os_version_matches`). Only Windows rules ship version patterns,
+/// and every one of them targets a Windows 10/11 release; on other platforms
+/// an empty string keeps those rules from matching by accident.
 pub fn os_version() -> &'static str {
-    "10.0"
+    if cfg!(target_os = "windows") {
+        "10.0"
+    } else {
+        ""
+    }
+}
+
+/// Path-list separator used by `PATH` and by the JVM `-cp` argument.
+/// Windows uses `';'`, every other platform `':'`.
+pub fn path_sep() -> char {
+    if cfg!(target_os = "windows") { ';' } else { ':' }
+}
+
+/// File name of the Java launcher inside a JRE's `bin` directory.
+pub fn java_exe_name() -> &'static str {
+    if cfg!(target_os = "windows") { "java.exe" } else { "java" }
+}
+
+/// File name of the console-less Java launcher, when the platform has one.
+/// Only Windows ships `javaw.exe`; elsewhere `java` is the only variant.
+pub fn javaw_exe_name() -> Option<&'static str> {
+    if cfg!(target_os = "windows") { Some("javaw.exe") } else { None }
 }
 
 pub fn now_ms() -> u128 {

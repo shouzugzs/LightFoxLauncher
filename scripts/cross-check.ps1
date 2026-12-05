@@ -86,6 +86,66 @@ foreach ($file in $seams.Keys) {
         }
     }
 }
+# 4b. Semantic guards: `cargo check` cannot see a hard-coded platform value,
+#     only a type error. These positive/negative checks fail when a
+#     Windows-only assumption creeps back into shared logic.
+Write-Host "== cross: platform semantics are cfg-driven" -ForegroundColor Cyan
+
+$utilText = Get-Content "src/util.rs" -Raw
+foreach ($needle in @("cfg!(target_os = `"macos`")", "cfg!(target_arch = `"aarch64`")", "fn path_sep()", "fn java_exe_name()", "fn javaw_exe_name()")) {
+    if (-not $utilText.Contains($needle)) {
+        Write-Host "   FAILED: src/util.rs is missing $needle" -ForegroundColor Red
+        $failed = 1
+    }
+}
+
+$launcherText = Get-Content "src/launcher.rs" -Raw
+if ($launcherText.Contains(".join(`";`")")) {
+    Write-Host "   FAILED: src/launcher.rs hardcodes the Windows classpath separator" -ForegroundColor Red
+    $failed = 1
+}
+if (-not $launcherText.Contains("util::path_sep()")) {
+    Write-Host "   FAILED: src/launcher.rs does not use util::path_sep()" -ForegroundColor Red
+    $failed = 1
+}
+
+$javaText = Get-Content "src/java.rs" -Raw
+if ($javaText.Contains("path.split(';')")) {
+    Write-Host "   FAILED: src/java.rs splits PATH on a literal semicolon" -ForegroundColor Red
+    $failed = 1
+}
+if (-not $javaText.Contains("fn make_executable(")) {
+    Write-Host "   FAILED: src/java.rs has no Unix executable-bit handling" -ForegroundColor Red
+    $failed = 1
+}
+
+$libText = Get-Content "src/libraries.rs" -Raw
+foreach ($needle in @("fn native_os_tags()", "is_ours_for(", "natives-{tag}")) {
+    if (-not $libText.Contains($needle)) {
+        Write-Host "   FAILED: src/libraries.rs is missing $needle" -ForegroundColor Red
+        $failed = 1
+    }
+}
+
+$javafindText = Get-Content "src/javafind.rs" -Raw
+if ($javafindText.Contains("path.split(';')")) {
+    Write-Host "   FAILED: src/javafind.rs splits PATH on a literal semicolon" -ForegroundColor Red
+    $failed = 1
+}
+foreach ($needle in @("util::java_exe_name()", "util::path_sep()", "/usr/lib/jvm")) {
+    if (-not $javafindText.Contains($needle)) {
+        Write-Host "   FAILED: src/javafind.rs is missing $needle" -ForegroundColor Red
+        $failed = 1
+    }
+}
+
+$zipText = Get-Content "src/zip.rs" -Raw
+foreach ($suffix in @(".ends_with(`".so`")", ".ends_with(`".dylib`")", ".ends_with(`".jnilib`")")) {
+    if (-not $zipText.Contains($suffix)) {
+        Write-Host "   FAILED: src/zip.rs is missing the $suffix native suffix" -ForegroundColor Red
+        $failed = 1
+    }
+}
 if ($failed -eq 0) { Write-Host "   ok" -ForegroundColor Green }
 
 # 5. Link, when a linker is available. This is the only step that proves the

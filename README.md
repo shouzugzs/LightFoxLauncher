@@ -1,6 +1,6 @@
 # LightFoxLauncher — a minimal Minecraft launcher in Rust
 
-Version 0.5.1 — see [CHANGELOG.md](CHANGELOG.md) for what changed.
+Version 0.5.4 — see [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 [![Licence: MPL-2.0](https://img.shields.io/badge/licence-MPL--2.0-brightgreen)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-blue)](Cargo.lock)
@@ -501,9 +501,18 @@ The **GUI** is native Win32 and Windows-only. The **library and CLI** build anyw
 | Windows | yes | yes | WinHTTP: HTTPS, proxies, redirects |
 | Linux / macOS | yes | stub (prints a pointer to `LFL`) | `std::net::TcpStream`, HTTP/1.1, no TLS |
 
+Platform-dependent behaviour is derived from the target, not hard-coded: `util::os_name()`
+(`windows`/`linux`/`osx`), `os_arch()`, `path_sep()` (`;` vs `:`), the Java executable
+name (`java.exe`/`java`), the Mojang runtime index key, LWJGL native classifiers
+(`natives-windows`/`natives-linux`/`natives-macos`), and the shared-library suffixes
+(`.dll`/`.exe`/`.so`/`.dylib`). Unix installs apply mode `0755` to files Mojang marks
+`executable:true`.
+
 `cargo check --all-targets --target x86_64-unknown-linux-gnu` is the cross check, and
-`scripts/cross-check.ps1` runs it plus the seam assertions. A full non-Windows *link* needs a
-cross linker (`cc`); without one the script says "skipped", never "pass".
+`scripts/cross-check.ps1` runs it plus the seam **and semantics** assertions (cfg-driven
+platform helpers, classpath separator, Unix native suffixes, runtime executable bits). A full
+non-Windows *link* needs a cross linker (`cc`); without one the script says "skipped", never
+"pass". Unit tests are platform-agnostic and pass on both targets.
 
 Layout:
 

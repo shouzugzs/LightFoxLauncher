@@ -20,10 +20,12 @@
 //!   * entries containing one of the caller's `excludes` fragments are skipped;
 //!   * unsupported methods / encrypted entries are skipped with a message.
 //!
-//! Native jars keep their DLLs in sub-directories (`windows/x64/org/lwjgl/…`),
-//! but the launcher passes `-Djava.library.path=<natives dir>`, so every
-//! `.dll`/`.exe` found under a directory is *also* written flat into
-//! `<out>/<basename>`. The nested copy is kept as well. Both count as files.
+//! Native jars keep their shared libraries in sub-directories
+//! (`windows/x64/org/lwjgl/…`, `linux/x64/…`, `macos/…`), but the launcher
+//! passes `-Djava.library.path=<natives dir>`, so every native file
+//! (`.dll`, `.exe`, `.so`, `.dylib`, `.jnilib`) found under a directory is
+//! *also* written flat into `<out>/<basename>`. The nested copy is kept as
+//! well. Both count as files.
 
 use crate::inflate;
 use crate::util::{info, mkdirs, Res};
@@ -462,9 +464,29 @@ fn excluded(name: &str, excludes: &[&str]) -> bool {
 }
 
 /// Names that get a flat copy so `java.library.path` finds them.
+///
+/// Windows ships `.dll`/`.exe`, Linux `.so` (sometimes versioned
+/// `.so.1`), macOS `.dylib`/`.jnilib`. A natives jar occasionally carries
+/// more than one platform's payload, so all known suffixes are accepted —
+/// `clear_natives` removes stale files and the marker records exactly what
+/// was actually extracted.
 fn is_native(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    lower.ends_with(".dll") || lower.ends_with(".exe")
+    let base = lower.rsplit('/').next().unwrap_or(&lower);
+    if base.ends_with(".dll")
+        || base.ends_with(".exe")
+        || base.ends_with(".so")
+        || base.ends_with(".dylib")
+        || base.ends_with(".jnilib")
+    {
+        return true;
+    }
+    // Versioned ELF names such as libglfw.so.1 / libfoo.so.1.2.3, but not
+    // an unrelated backup like libfoo.so.bak.
+    match base.rsplit_once(".so.") {
+        Some((_, rest)) => !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit() || c == '.'),
+        None => false,
+    }
 }
 
 fn write_file(dest: &Path, data: &[u8]) -> Res<()> {
@@ -527,7 +549,7 @@ fn materialize(
 /// Skips directories, `META-INF/*`, entries containing an `excludes` fragment,
 /// entries escaping `out_dir`, and entries using an unsupported or encrypted
 /// method (those are reported through [`info`] rather than aborting).
-/// Every `.dll`/`.exe` living under a directory is additionally written flat
+/// Every native library (`.dll`, `.so`, `.dylib`, …) under a directory is written flat
 /// into `out_dir` so the JVM's `java.library.path` lookup finds it.
 ///
 /// Returns the number of distinct files written.
@@ -1182,6 +1204,24 @@ const TXT_EMPTY: &[u8] = b""; // empty.bin contents
         assert!(!is_meta_inf("META-INF"));
         assert!(!is_meta_inf("META-INFO/x"));
         assert!(!is_meta_inf("org/lwjgl/x.dll"));
+    }
+
+    #[test]
+    fn native_suffixes_cover_every_platform() {
+        for name in [
+            "x/lwjgl.dll",
+            "x/java.exe",
+            "linux/x64/liblwjgl.so",
+            "linux/x64/libglfw.so.1",
+            "macos/liblwjgl.dylib",
+            "macos/libjni.jnilib",
+            "META-INF/native/libfoo.so",
+        ] {
+            assert!(is_native(name), "{name}");
+        }
+        for name in ["x/readme.txt", "x/lwjgl.jar", "x/liblwjgl.so.bak", "x/foo.a"] {
+            assert!(!is_native(name), "{name}");
+        }
     }
 
     #[test]

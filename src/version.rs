@@ -197,8 +197,15 @@ fn normalize_arch(a: &str) -> &'static str {
 /// `util::os_version()` (`"10.0"` on Windows 10/11). This is correct for every
 /// rule Mojang ships that can match a Windows release: the old macOS-only
 /// `^10\.5\.\d$` style rules simply do not match our `"10.0"`.
+///
+/// Non-Windows platforms report no OS version, so any rule that constrains one
+/// must not match there — otherwise `p.starts_with("")` would be trivially true
+/// and every version-gated (i.e. macOS-only) rule would be allowed on Linux.
 fn os_version_matches(pat: &str) -> bool {
     let os = util::os_version();
+    if os.is_empty() {
+        return false;
+    }
     let p: String = pat
         .chars()
         .filter(|c| !matches!(c, '^' | '$' | '\\'))
@@ -1248,34 +1255,44 @@ mod tests {
 
     #[test]
     fn rules_allow_with_os() {
-        // 1.20.1 natives: [{"allow", os:{name:windows}}]
-        assert!(rules_allow(&[allow(Some("windows"), None)], &win()));
-        assert!(!rules_allow(&[allow(Some("linux"), None)], &win()));
-        assert!(!rules_allow(&[allow(Some("osx"), None)], &win()));
+        // A rule for the running OS must allow; rules for other OSes must not.
+        // Using util::os_name() keeps this test meaningful on Windows, Linux
+        // and macOS instead of baking in a Windows-only expectation.
+        let ours = util::os_name();
+        assert!(rules_allow(&[allow(Some(ours), None)], &win()));
+        for other in ["windows", "linux", "osx"] {
+            if other != ours {
+                assert!(!rules_allow(&[allow(Some(other), None)], &win()));
+            }
+        }
     }
 
     #[test]
     fn rules_disallow_with_os() {
-        // 1.8.9 lwjgl: [allow, disallow osx]
-        let r = vec![allow(None, None), disallow(Some("osx"), None)];
+        // A disallow rule for a *different* OS leaves the allow standing.
+        let other = if util::os_name() == "windows" { "osx" } else { "windows" };
+        let r = vec![allow(None, None), disallow(Some(other), None)];
         assert!(rules_allow(&r, &win()));
-        // last matching rule wins: disallow windows blocks it
-        let r = vec![allow(None, None), disallow(Some("windows"), None)];
+        // last matching rule wins: a disallow for our own OS blocks it
+        let r = vec![allow(None, None), disallow(Some(util::os_name()), None)];
         assert!(!rules_allow(&r, &win()));
         // order matters: allow after disallow re-allows
-        let r = vec![disallow(Some("windows"), None), allow(None, None)];
+        let r = vec![disallow(Some(util::os_name()), None), allow(None, None)];
         assert!(rules_allow(&r, &win()));
     }
 
     #[test]
     fn rules_arch_filtering() {
-        // 32-bit/arm64 rules must not match an x64 build.
-        assert!(!rules_allow(&[allow(Some("windows"), Some("x86"))], &win()));
-        assert!(!rules_allow(&[allow(Some("windows"), Some("arm64"))], &win()));
-        assert!(rules_allow(&[allow(Some("windows"), Some("x64"))], &win()));
+        // Rules for a different arch must not match; our own arch must.
+        let ours = util::os_arch();
+        for (spelling, canonical) in [
+            ("x86", "x86"), ("x64", "x64"), ("arm64", "arm64"),
+        ] {
+            let r = allow(Some(util::os_name()), Some(spelling));
+            assert_eq!(rules_allow(&[r], &win()), canonical == ours);
+        }
         // omitted arch matches (real 1.20.1 natives rules)
-        assert!(rules_allow(&[allow(Some("windows"), None)], &win()));
-        assert_eq!(util::os_arch(), "x64");
+        assert!(rules_allow(&[allow(Some(util::os_name()), None)], &win()));
     }
 
     #[test]
@@ -1316,6 +1333,16 @@ mod tests {
 
     #[test]
     fn rules_os_version_is_prefix_match() {
+        // Only Windows reports an OS version; elsewhere every version-gated
+        // rule (the macOS-only ones) must be rejected outright.
+        if util::os_version().is_empty() {
+            let r = Rule {
+                os_version: Some("10\\.".into()),
+                ..allow(None, None)
+            };
+            assert!(!rules_allow(&[r], &win()));
+            return;
+        }
         // "^10\\.5\\.\\d$" is a macOS rule: must not match Windows "10.0"
         let r = Rule {
             os_version: Some("^10\\.5\\.\\d$".into()),
@@ -1431,8 +1458,12 @@ mod tests {
         assert_eq!(v.libraries[0].artifact.as_ref().unwrap().size, 100);
         assert_eq!(v.libraries[1].classifiers.len(), 0);
         assert!(v.libraries[1].natives.is_empty());
-        assert!(rules_allow(&v.libraries[0].rules, &win()));
-        assert!(rules_allow(&v.libraries[1].rules, &win()));
+        // library[0] is [allow, disallow osx]; library[1] is the Windows-only
+        // natives entry. Both parse correctly, but only the latter's rule is
+        // OS-gated — on Linux/macOS it must be rejected, on Windows allowed.
+        let native_allowed = util::os_name() == "windows";
+        assert_eq!(rules_allow(&v.libraries[0].rules, &win()), util::os_name() != "osx");
+        assert_eq!(rules_allow(&v.libraries[1].rules, &win()), native_allowed);
         assert!(v.inherits_from.is_none());
         assert!(v.jar.is_none());
     }
