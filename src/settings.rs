@@ -75,6 +75,54 @@ pub struct Settings {
     /// names back to its default, so an old or hand-edited value can never
     /// break settings loading.
     pub theme: String,
+    /// Custom palette for the "custom" theme: eight `#RRGGBB` colours in the
+    /// order bg, card, raised, ink, dim, line, accent, accent_hi, separated by
+    /// commas. Empty means "not configured" (the GUI falls back to a built-in
+    /// palette when `theme=custom` but this is empty).
+    pub custom_colors: String,
+}
+
+/// Parse a custom palette string into eight packed RGB values.
+///
+/// Returns `None` on any malformed entry, so a hand-edited ini can never feed
+/// a partial palette into the renderer. Accepted forms: `#RRGGBB` and
+/// `RRGGBB`, with or without surrounding spaces.
+pub fn parse_custom_colors(s: &str) -> Option<[u32; 8]> {
+    let parts: Vec<&str> = s.split(',').map(str::trim).collect();
+    if parts.len() != 8 {
+        return None;
+    }
+    let mut out = [0u32; 8];
+    for (i, p) in parts.iter().enumerate() {
+        out[i] = parse_hex_color(p)?; // COLORREF
+    }
+    Some(out)
+}
+
+/// Parse a single `#RRGGBB` / `RRGGBB` colour into a COLORREF.
+pub fn parse_hex_color(s: &str) -> Option<u32> {
+    let hex = s.trim().strip_prefix('#').unwrap_or(s.trim());
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    Some((r as u32) | ((g as u32) << 8) | ((b as u32) << 16))
+}
+
+/// Format one packed RGB value as `#RRGGBB`.
+pub fn format_hex_color(c: u32) -> String {
+    format!("#{:02X}{:02X}{:02X}", c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF)
+}
+
+/// Format eight packed RGB values as the `custom_colors` ini string.
+pub fn format_custom_colors(colors: [u32; 8]) -> String {
+    colors
+        .iter()
+        .map(|c| format!("#{:02X}{:02X}{:02X}", c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// A theme name is a short ASCII token. Kept deliberately permissive: the
@@ -102,6 +150,7 @@ impl Default for Settings {
             feed_prompted: false,
             room_server: None,
             theme: "fox".to_string(),
+            custom_colors: String::new(),
         }
     }
 }
@@ -153,6 +202,7 @@ impl Settings {
                 }
                 "room_server" if !v.is_empty() => out.room_server = Some(v.to_string()),
                 "theme" if !v.is_empty() => out.theme = v.to_string(),
+                "custom_colors" => out.custom_colors = v.to_string(),
                 _ => {}
             }
         }
@@ -193,7 +243,8 @@ impl Settings {
              check_feed={}\n\
              feed_prompted={}\n\
              room_server={}\n\
-             theme={}\n",
+             theme={}\n\
+             custom_colors={}\n",
             self.workers,
             one_line(&self.java.clone().unwrap_or_default()),
             one_line(&self.memory),
@@ -206,6 +257,7 @@ impl Settings {
             self.feed_prompted as u8,
             one_line(&self.room_server.clone().unwrap_or_default()),
             one_line(&self.theme),
+            one_line(&self.custom_colors),
         );
         let target = Settings::file(dir);
         let tmp = dir.join("lfl-settings.ini.tmp");
@@ -230,6 +282,9 @@ impl Settings {
     pub fn validate(&self) -> Result<(), String> {
         if !valid_theme_name(&self.theme) {
             return Err("theme: must be 1..=32 ASCII letters, digits, '_' or '-'".to_string());
+        }
+        if !self.custom_colors.is_empty() && parse_custom_colors(&self.custom_colors).is_none() {
+            return Err("custom_colors: need 8 comma-separated #RRGGBB colours".to_string());
         }
         crate::launcher::validate_memory(&self.memory)?;
         crate::launcher::validate_instance_name(&self.instance)?;
@@ -363,6 +418,7 @@ mod tests {
             feed_prompted: true,
             room_server: Some("https://rooms.example".to_string()),
             theme: "night".to_string(),
+            custom_colors: String::new(),
         };
         s.save(&dir).unwrap();
         assert_eq!(Settings::load(&dir), s);
@@ -558,5 +614,31 @@ mod tests {
         std::fs::write(Settings::file(&dir), "java=\n").unwrap();
         assert_eq!(Settings::load(&dir).java, None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn custom_colors_round_trip_and_validation() {
+        use super::{format_custom_colors, parse_custom_colors};
+        // #RRGGBB with and without '#', spaces tolerated.
+        let s = "#010203, #FEFEFE,102030, 40 50 60,000000,FFFFFF,AABBCC,112233";
+        // (the spaced entry above is intentionally malformed; use a clean one)
+        let clean = "#010203,#FEFEFE,102030,405060,000000,FFFFFF,AABBCC,112233";
+        let p = parse_custom_colors(clean).unwrap();
+        assert_eq!(p[0], 0x030201); // COLORREF = 0x00BBGGRR
+        assert_eq!(p[1], 0xFEFEFE);
+        // Re-formatting always yields canonical #RRGGBB for all eight.
+        let formatted = format_custom_colors(p);
+        assert_eq!(formatted, "#010203,#FEFEFE,#102030,#405060,#000000,#FFFFFF,#AABBCC,#112233");
+        assert_eq!(parse_custom_colors(&formatted), Some(p));
+        // Wrong count / bad hex / spaces inside must be rejected.
+        assert!(parse_custom_colors("#FFFFFF,#000000").is_none());
+        assert!(parse_custom_colors(s).is_none());
+        assert!(parse_custom_colors("#GGGGGG,#000000,#000000,#000000,#000000,#000000,#000000,#000000").is_none());
+        // A Settings with a bad palette fails validation; a good one passes.
+        let mut set = Settings::default();
+        set.custom_colors = "garbage".to_string();
+        assert!(set.validate().is_err());
+        set.custom_colors = clean.to_string();
+        assert!(set.validate().is_ok());
     }
 }

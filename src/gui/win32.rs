@@ -570,6 +570,35 @@ pub struct INITCOMMONCONTROLSEX {
 
 pub const ICC_PROGRESS_CLASS: DWORD = 0x0000_0020;
 
+// ---- colour picker (ChooseColor common dialog) ------------------------------
+
+pub const CC_RGBINIT: DWORD = 0x0000_0001;
+pub const CC_FULLOPEN: DWORD = 0x0000_0002;
+pub const CC_ANYCOLOR: DWORD = 0x0000_0100;
+
+#[repr(C)]
+pub struct CHOOSECOLORW {
+    pub l_struct_size: DWORD,
+    pub hwnd_owner: HWND,
+    /// Type is HWND in the Win32 headers, not HINSTANCE.
+    pub h_instance: HWND,
+    pub rgb_result: DWORD,
+    /// Must point to 16 COLORREFs; Windows reads/writes custom colours here.
+    pub lp_cust_colors: *mut DWORD,
+    pub flags: DWORD,
+    pub l_cust_data: LPARAM,
+    pub lpfn_hook: LPVOID,
+    pub lp_template_name: *const u16,
+}
+
+#[link(name = "comdlg32")]
+extern "system" {
+    /// Returns non-zero on OK, 0 on Cancel or error.
+    pub fn ChooseColorW(cc: *mut CHOOSECOLORW) -> BOOL;
+    /// Extended error code after a failed common dialog (0 on Cancel).
+    pub fn CommDlgExtendedError() -> DWORD;
+}
+
 /// Register the common-control classes the window uses (progress bar).
 pub fn init_common_controls() {
     unsafe {

@@ -154,6 +154,9 @@ const ID_HOST_ROOM_JOIN: i32 = 762;
 const ID_HOST_ROOM_COPY: i32 = 763;
 const ID_HOST_SERVER: i32 = 764;
 const ID_THEME: i32 = 218;
+const ID_CUSTOM_COLOR0: i32 = 219; // 8 consecutive IDs for the custom palette
+const ID_CUSTOM_COLOR7: i32 = 226;
+const ID_APPLY_COLORS: i32 = 227;
 
 const TIMER_UI: usize = 1;
 const WM_APP_LOG: UINT = WM_APP + 1;
@@ -248,6 +251,9 @@ struct App {
     java_scan: HWND,
     java_list: HWND,
     java_use: HWND,
+    /// Eight colour-entry boxes for the custom theme palette.
+    custom_colors: [HWND; 8],
+    apply_colors: HWND,
     /// Results of the last Java scan, parallel to the list box entries.
     java_found: Vec<lightfox::javafind::Found>,
     // Mods page controls.
@@ -461,6 +467,8 @@ impl App {
             java_scan: std::ptr::null_mut(),
             java_list: std::ptr::null_mut(),
             java_use: std::ptr::null_mut(),
+            custom_colors: [std::ptr::null_mut(); 8],
+            apply_colors: std::ptr::null_mut(),
             java_found: Vec::new(),
             mod_ctl: Vec::new(),
             mod_loader: std::ptr::null_mut(),
@@ -768,13 +776,24 @@ unsafe extern "system" fn wnd_proc(
             if !app_ptr.is_null() {
                 let di = lparam as *const DRAWITEMSTRUCT;
                 if !di.is_null() && (*di).ctl_type == ODT_BUTTON {
-                    let text = window_text((*di).hwnd_item);
+                    let item = (*di).hwnd_item;
+                    let text = window_text(item);
+                    // Colour swatches paint a fill, not a label.
+                    let is_swatch = app_ptr
+                        .as_ref()
+                        .map(|a| a.custom_colors.iter().any(|&h| h == item))
+                        .unwrap_or(false);
+                    if is_swatch {
+                        let color = lightfox::settings::parse_hex_color(&text).unwrap_or(0xFFFFFF);
+                        paint_color_swatch((*di).hdc, (*di).rc_item, &text, color);
+                        return 1;
+                    }
                     let selected = (*di).item_state & ODS_SELECTED != 0;
                     let disabled = (*di).item_state & ODS_DISABLED != 0;
-                    let primary = is_primary_button(&*app_ptr, (*di).hwnd_item);
+                    let primary = is_primary_button(&*app_ptr, item);
                     gui_debug(&format!(
                         "WM_DRAWITEM btn={:p} text={:?} primary={primary}",
-                        (*di).hwnd_item, text
+                        item, text
                     ));
                     paint_button((*di).hdc, (*di).rc_item, &text, selected, disabled, primary);
                     return 1;
@@ -957,6 +976,10 @@ unsafe extern "system" fn wnd_proc(
                         apply_theme(app, sel as usize, true);
                     }
                 }
+                ID_CUSTOM_COLOR0..=ID_CUSTOM_COLOR7 if code == BN_CLICKED => {
+                    pick_color(app, (id - ID_CUSTOM_COLOR0) as usize);
+                }
+                ID_APPLY_COLORS if code == BN_CLICKED => apply_custom_colors(app),
                 ID_SAVE if code == BN_CLICKED => save_settings(app),
                 ID_SET_JAVA_PICK if code == BN_CLICKED => pick_java(app),
                 ID_JAVA_SCAN if code == BN_CLICKED => scan_java(app),
@@ -1254,6 +1277,7 @@ fn classify(app: &mut App) {
         app.java_list,
         app.theme_box,
     ];
+    app.set_ctl.extend(app.custom_colors.iter().copied());
     app.tool_ctl = vec![
         app.tool_log,
         app.tool_info,
@@ -1312,7 +1336,7 @@ fn show_tab(app: &mut App, tab: usize) {
                 ShowWindow(h, if tab == 0 { SW_SHOW } else { SW_HIDE });
             }
         }
-        let settings_buttons = [app.save_btn, app.java_pick, app.java_scan, app.java_use];
+        let settings_buttons = [app.save_btn, app.java_pick, app.java_scan, app.java_use, app.apply_colors];
         for h in settings_buttons {
             if !h.is_null() {
                 ShowWindow(h, if tab == 4 { SW_SHOW } else { SW_HIDE });
@@ -1603,6 +1627,28 @@ fn build_settings_page(app: &mut App) {
         }
         SendMessageW(app.theme_box, CB_SETCURSEL, 0, 0);
 
+        // Custom palette: eight colour swatch buttons (click to open the
+        // Windows colour picker) plus an apply button. Each button's window
+        // text stores its current #RRGGBB value.
+        for i in 0..8 {
+            app.custom_colors[i] = child(
+                app.hwnd,
+                "BUTTON",
+                "#FFFFFF",
+                WS_TABSTOP,
+                ID_CUSTOM_COLOR0 + i as i32,
+                0,
+            );
+        }
+        app.apply_colors = child(
+            app.hwnd,
+            "BUTTON",
+            "应用自定义配色",
+            WS_TABSTOP,
+            ID_APPLY_COLORS,
+            0,
+        );
+
         for h in [app.workers_edit, app.set_java_edit, app.workers_note, app.theme_box] {
             SendMessageW(h, WM_SETFONT, app.font_ui as WPARAM, 1);
         }
@@ -1612,7 +1658,11 @@ fn build_settings_page(app: &mut App) {
             app.java_scan,
             app.java_use,
             app.java_list,
+            app.apply_colors,
         ] {
+            SendMessageW(h, WM_SETFONT, app.font_ui as WPARAM, 1);
+        }
+        for h in app.custom_colors {
             SendMessageW(h, WM_SETFONT, app.font_ui as WPARAM, 1);
         }
     }
@@ -2590,6 +2640,7 @@ fn build_controls(app: &mut App) {
             app.java_pick,
             app.java_scan,
             app.java_use,
+            app.apply_colors,
             app.tool_verify,
             app.tool_clean,
             app.tool_clean_parts,
@@ -2612,6 +2663,9 @@ fn build_controls(app: &mut App) {
             app.host_room_join,
             app.host_room_copy,
         ]);
+        // Colour swatches are owner-drawn too, but painted specially in
+        // WM_DRAWITEM (they show a fill, not a label).
+        skin_buttons(&app.custom_colors);
     }
 
     // ---- seed fields from settings + command line --------------------------
@@ -2643,6 +2697,21 @@ fn build_controls(app: &mut App) {
             SetWindowTextW(app.set_java_edit, jw.as_ptr());
         }
         refresh_worker_note(app);
+        // Seed the custom-palette boxes from settings so a restart restores them.
+        let seed = if app.settings.custom_colors.is_empty() {
+            lightfox::settings::format_custom_colors([
+                rgb(0xFA, 0xF6, 0xF0), rgb(0xFF, 0xFF, 0xFF), rgb(0xE9, 0xE0, 0xD4), rgb(0x2F, 0x28, 0x20),
+                rgb(0x93, 0x88, 0x7A), rgb(0xE9, 0xE0, 0xD4), rgb(0xE2, 0x66, 0x2A), rgb(0xF2, 0x99, 0x4B),
+            ])
+        } else {
+            app.settings.custom_colors.clone()
+        };
+        if let Some(cols) = lightfox::settings::parse_custom_colors(&seed) {
+            for (i, h) in app.custom_colors.iter().enumerate() {
+                let w = wide(&lightfox::settings::format_hex_color(cols[i]));
+                SetWindowTextW(*h, w.as_ptr());
+            }
+        }
     }
 
     if let Some(u) = &cli.user {
@@ -3118,10 +3187,25 @@ fn layout(app: &App) {
                 MoveWindow(app.save_btn, lx, r2, 130, ROW_H, 1);
                 MoveWindow(app.java_scan, lx + 142, r2, 120, ROW_H, 1);
                 MoveWindow(app.java_use, lx + 274, r2, 120, ROW_H, 1);
-                // Four rows: three of controls plus the hint line, which lives
-                // inside the card. With three it was painted over the list below.
-                                MoveWindow(app.theme_box, lx, row_y(r0, 3), 170, combo_h(THEMES.len() as i32), 1);
-                let card_bottom = card_end(top, 5, true);
+                // Theme picker + apply-custom button on the same row.
+                let r3 = row_y(r0, 3);
+                MoveWindow(app.theme_box, lx, r3, 170, combo_h(THEMES.len() as i32), 1);
+                MoveWindow(app.apply_colors, lx + 182, r3, 150, ROW_H, 1);
+                // Eight colour boxes in two rows of four, inside the card.
+                let col_w = ((right - lx) - 3 * GAP) / 4;
+                for i in 0..8 {
+                    let col = i % 4;
+                    let row = i / 4;
+                    MoveWindow(
+                        app.custom_colors[i],
+                        lx + col as i32 * (col_w + GAP),
+                        row_y(r0, 4 + row as i32),
+                        col_w,
+                        ROW_H,
+                        1,
+                    );
+                }
+                let card_bottom = card_end(top, 7, true);
 
                 let list_top = card_bottom + CARD_PAD;
                 MoveWindow(app.java_list, x, list_top, w, (page_bottom(ch) - list_top - CARD_PAD).max(80), 1);
@@ -3282,8 +3366,9 @@ struct Theme {
     accent_hi: (u8, u8, u8),
 }
 
-/// Mirrors the five palettes in the HTML GUI demo, one row per theme.
-static THEMES: [Theme; 5] = [
+/// Mirrors the five palettes in the HTML GUI demo, one row per theme, plus a
+/// sixth "custom" slot whose colours come from `Settings::custom_colors`.
+static THEMES: [Theme; 6] = [
     Theme {
         key: "fox",
         name: "暖狐 · Fox",
@@ -3344,7 +3429,24 @@ static THEMES: [Theme; 5] = [
         accent: (0xA7, 0x8B, 0xFA),
         accent_hi: (0xCB, 0xB8, 0xFF),
     },
+    Theme {
+        // Placeholder: apply_theme() overrides these with the parsed palette
+        // from Settings::custom_colors when this theme is selected.
+        key: "custom",
+        name: "自定义 · Custom",
+        bg: (0xFA, 0xF6, 0xF0),
+        card: (0xFF, 0xFF, 0xFF),
+        raised: (0xE9, 0xE0, 0xD4),
+        ink: (0x2F, 0x28, 0x20),
+        dim: (0x93, 0x88, 0x7A),
+        line: (0xE9, 0xE0, 0xD4),
+        accent: (0xE2, 0x66, 0x2A),
+        accent_hi: (0xF2, 0x99, 0x4B),
+    },
 ];
+
+/// Index of the custom theme in THEMES.
+const CUSTOM_THEME_IDX: usize = 5;
 
 /// The one place where palette data becomes rendering state.
 ///
@@ -3352,18 +3454,31 @@ static THEMES: [Theme; 5] = [
 /// the Win32 control colours set here. Swap the renderer: rewrite this seam.
 fn apply_theme(app: &mut App, index: usize, persist: bool) {
     let idx = index.min(THEMES.len() - 1);
+    FOX_THEME_IDX.store(idx as u8, std::sync::atomic::Ordering::Relaxed);
     let t = THEMES[idx];
     let c = |v: (u8, u8, u8)| rgb(v.0, v.1, v.2);
-    let (bg, card, raised, ink, dim, line, accent, accent_hi) = (
-        c(t.bg),
-        c(t.card),
-        c(t.raised),
-        c(t.ink),
-        c(t.dim),
-        c(t.line),
-        c(t.accent),
-        c(t.accent_hi),
-    );
+    // The custom slot reads its eight colours from settings (already COLORREF
+    // values); a malformed/missing palette falls back to the placeholder row.
+    let (bg, card, raised, ink, dim, line, accent, accent_hi) = if idx == CUSTOM_THEME_IDX {
+        match lightfox::settings::parse_custom_colors(&app.settings.custom_colors) {
+            Some(p) => (p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]),
+            None => (
+                c(t.bg), c(t.card), c(t.raised), c(t.ink),
+                c(t.dim), c(t.line), c(t.accent), c(t.accent_hi),
+            ),
+        }
+    } else {
+        (
+            c(t.bg),
+            c(t.card),
+            c(t.raised),
+            c(t.ink),
+            c(t.dim),
+            c(t.line),
+            c(t.accent),
+            c(t.accent_hi),
+        )
+    };
     app.bg = bg;
     app.card = card;
     app.raised = raised;
@@ -3571,6 +3686,39 @@ unsafe fn paint_button(
         &mut tr,
         DT_CENTER | DT_SINGLELINE | DT_VCENTER,
     );
+    SelectObject(hdc, prev_font);
+}
+
+/// Owner-drawn colour swatch: fills the button with its current #RRGGBB and
+/// prints the hex on top in a contrasting ink, with a themed hairline.
+unsafe fn paint_color_swatch(hdc: HDC, mut r: RECT, hex: &str, color: u32) {
+    let t = BTN_THEME;
+    let brush = GetStockObject(DC_BRUSH);
+    let old_brush = SelectObject(hdc, brush);
+    let pen = GetStockObject(DC_PEN);
+    let old_pen = SelectObject(hdc, pen);
+    // Fill with the actual colour.
+    SetDCBrushColor(hdc, color);
+    SetDCPenColor(hdc, color);
+    RoundRect(hdc, r.left, r.top, r.right, r.bottom, t.radius, t.radius);
+    // Hairline so light colours stay visible on light cards.
+    SetDCBrushColor(hdc, t.line);
+    SetDCPenColor(hdc, t.line);
+    RoundRect(hdc, r.left - 1, r.top - 1, r.right + 1, r.bottom + 1, t.radius + 1, t.radius + 1);
+    SelectObject(hdc, old_pen);
+    SelectObject(hdc, old_brush);
+
+    // Pick black/white text by the colour's luma for legibility.
+    let rr = (color & 0xFF) as u32;
+    let gg = ((color >> 8) & 0xFF) as u32;
+    let bb = ((color >> 16) & 0xFF) as u32;
+    let luma = rr * 77 + gg * 150 + bb * 29;
+    let ink = if luma < 128 * 256 { 0x00FF_FFFF } else { 0x001B_1B1B };
+    SetTextColor(hdc, ink);
+    SetBkMode(hdc, TRANSPARENT);
+    let w = wide(hex);
+    let prev_font = SelectObject(hdc, BTN_FONT as HGDIOBJ);
+    DrawTextW(hdc, w.as_ptr(), -1, &mut r, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
     SelectObject(hdc, prev_font);
 }
 
@@ -3953,12 +4101,39 @@ fn draw_fox_pixels(hdc: HDC, r: RECT, outline: u32, body: u32, detail: u32, ligh
     }
 }
 
-/// Theme-coloured fox for the brand band and icons: outline follows the
-/// background, body uses the accent, details are lighter accents.
+/// Which theme is active, published by `apply_theme` so `draw_fox` can pick a
+/// logo palette without threading a parameter through every icon call site.
+static FOX_THEME_IDX: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The fox-logo.svg originals as COLORREFs: outline, body, detail, light.
+const FOX_SVG_COLORS: [u32; 4] = [
+    rgb(0x1b, 0x2a, 0x4a), // outline
+    rgb(0xf4, 0xf8, 0xff), // body
+    rgb(0x6f, 0xc3, 0xff), // detail
+    rgb(0xbf, 0xe0, 0xff), // light
+];
+
+/// Draw the fox in a palette chosen by the active theme:
+/// * 雪白 (Snow): the exact fox-logo.svg colours;
+/// * 夜色 (Night): those colours inverted (a light fox on dark UI);
+/// * everything else: the theme's accent colours, as before.
 fn draw_fox(hdc: HDC, r: RECT, fill: u32, hi: u32) {
-    // A dark outline keeps the light body readable on the accent tile.
-    let outline = rgb(0x1b, 0x2a, 0x4a);
-    draw_fox_pixels(hdc, r, outline, fill, hi, rgb(0xbf, 0xe0, 0xff));
+    let idx = FOX_THEME_IDX.load(std::sync::atomic::Ordering::Relaxed) as usize;
+    let palette = if idx == 1 {
+        // Snow: original SVG colours.
+        FOX_SVG_COLORS
+    } else if idx == 2 {
+        // Night: inversion of each SVG colour (keep COLORREF layout).
+        let mut p = [0u32; 4];
+        for (i, c) in FOX_SVG_COLORS.iter().enumerate() {
+            p[i] = (!c) & 0x00FF_FFFF;
+        }
+        p
+    } else {
+        // Accent-driven palettes for the other themes.
+        [rgb(0x1b, 0x2a, 0x4a), fill, hi, rgb(0xbf, 0xe0, 0xff)]
+    };
+    draw_fox_pixels(hdc, r, palette[0], palette[1], palette[2], palette[3]);
 }
 
 /// The silhouette alone, for the icon's transparency mask. Every non-empty
@@ -4438,7 +4613,7 @@ fn paint(app: &App) {
             4 => {
                 let r0 = content_y(top, true);
                 let r1 = row_y(r0, 1);
-                card(hdc, RECT { left: page_x(), top, right, bottom: card_end(top, 5, true) }, app);
+                card(hdc, RECT { left: page_x(), top, right, bottom: card_end(top, 7, true) }, app);
                 section_head(
                     hdc,
                     RECT { left: lx, top: top + 4, right, bottom: top + HEAD_H - 4 },
@@ -4459,10 +4634,11 @@ fn paint(app: &App) {
                         app.dim,
                     );
                 }
+                // Order legend for the eight colour boxes below the theme row.
                 draw_text(
                     hdc,
-                    "留空 Java 路径表示自动选择；“查找 Java”只扫描安装目录与注册表，不会全盘读写",
-                    RECT { left: lx, top: row_y(r0, 3) + ROW_H + 4, right, bottom: row_y(r0, 3) + ROW_H + 24 },
+                    "自定义配色顺序：背景 · 卡片 · 凸起 · 文字 · 次要文字 · 分隔线 · 强调 · 亮强调",
+                    RECT { left: lx, top: row_y(r0, 6) + 2, right, bottom: row_y(r0, 6) + ROW_H },
                     DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS,
                     app.dim,
                 );
@@ -4853,6 +5029,72 @@ fn run_job(opts: &Options, launch: bool) -> Result<String, String> {
 
 // ---- settings page ---------------------------------------------------------
 
+/// Open the native Windows colour picker for swatch `index`, then store the
+/// chosen value on the button (as `#RRGGBB`) and repaint it. The palette only
+/// reaches the UI when the user presses 应用自定义配色, so cancelling or
+/// picking an in-progress set of colours never half-applies a theme.
+unsafe fn pick_color(app: &mut App, index: usize) {
+    if index >= app.custom_colors.len() {
+        return;
+    }
+    let h = app.custom_colors[index];
+    let current = lightfox::settings::parse_hex_color(&window_text(h)).unwrap_or(0xFFFFFF);
+    // ChooseColor requires a valid 16-entry custom-colour array; passing NULL
+    // makes the common dialog fail immediately (silent no-op).
+    let mut custom = [0u32; 16];
+    let mut cc = CHOOSECOLORW {
+        l_struct_size: std::mem::size_of::<CHOOSECOLORW>() as DWORD,
+        hwnd_owner: app.hwnd,
+        h_instance: GetModuleHandleW(std::ptr::null()) as HWND,
+        rgb_result: current,
+        lp_cust_colors: custom.as_mut_ptr(),
+        flags: CC_RGBINIT | CC_FULLOPEN | CC_ANYCOLOR,
+        l_cust_data: 0,
+        lpfn_hook: std::ptr::null_mut(),
+        lp_template_name: std::ptr::null(),
+    };
+    if ChooseColorW(&mut cc) != 0 {
+        let hex = lightfox::settings::format_hex_color(cc.rgb_result);
+        let w = wide(&hex);
+        SetWindowTextW(h, w.as_ptr());
+        InvalidateRect(h, std::ptr::null(), 1);
+    } else {
+        // 0 means Cancel *or* an error; surface the latter instead of a
+        // silent no-op (e.g. a bad CHOOSECOLOR layout on some Windows build).
+        let err = CommDlgExtendedError();
+        if err != 0 {
+            app.message("选色盘出错", &format!("无法打开颜色对话框（错误码 {err:#X}）。"));
+        }
+    }
+}
+
+/// Read the eight colour boxes, validate them, persist and switch to the
+/// custom theme. Malformed input is reported without touching the current
+/// palette, so a typo can never blank out the UI.
+fn apply_custom_colors(app: &mut App) {
+    let texts: Vec<String> = app.custom_colors.iter().map(|h| window_text(*h)).collect();
+    let joined = texts.join(",");
+    let colors = match lightfox::settings::parse_custom_colors(&joined) {
+        Some(c) => c,
+        None => {
+            app.message(
+                "配色无效",
+                "请先点击 8 个色块用选色盘选好颜色（顺序：背景、卡片、凸起、文字、次要文字、分隔线、强调色、亮强调色）。",
+            );
+            return;
+        }
+    };
+    let dir = collect_options(app).data_dir();
+    app.settings.custom_colors = lightfox::settings::format_custom_colors(colors);
+    app.settings.theme = "custom".to_string();
+    if let Err(e) = app.settings.save(&dir) {
+        app.set_tool_info(&format!("自定义配色已生效，但保存失败：{e}"));
+    } else {
+        app.set_tool_info("自定义配色已应用并保存");
+    }
+    apply_theme(app, CUSTOM_THEME_IDX, false);
+}
+
 fn save_settings(app: &mut App) {
     let dir = collect_options(app).data_dir();
     let workers_text = window_text(app.workers_edit);
@@ -4901,6 +5143,7 @@ fn save_settings(app: &mut App) {
         // Owned by the 联机 page; preserved for the same reason as above.
         room_server: app.settings.room_server.clone(),
         theme: app.settings.theme.clone(),
+        custom_colors: app.settings.custom_colors.clone(),
     };
     if let Err(e) = new.validate() {
         app.message("设置无效", &e);

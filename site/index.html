@@ -12,7 +12,7 @@
     <div class="container">
       <h1>LightFoxLauncher</h1>
       <p class="tagline">零依赖 · 原生 Win32 · 单文件 &lt;1 MB · 自带联机</p>
-      <p class="sub">用纯 Rust 手写的 Minecraft 启动器：不引第三方库，不登录，不上报，一个 exe 放进文件夹就能用。0.4.1 起内置联机，和朋友直连开服无需中央服务器。</p>
+      <p class="sub">用纯 Rust 手写的 Minecraft 启动器：不引第三方库，不登录，不上报，一个 exe 放进文件夹就能用。0.4.1 起内置联机，和朋友直连开服无需中央服务器；0.5.5 起支持调色盘自定义主题。</p>
       <p class="cta">
         <a class="btn" href="https://github.com/shouzugzs/LightFoxLauncher/releases">前往 Releases 下载</a>
         <a class="btn btn-ghost" href="#notify">配置通知</a>
@@ -41,6 +41,10 @@
           <p>无登录、无认证、无账号体系：不接入任何 Mojang / 微软账号，离线模式即可进服；联机也是点对点直连，不经过任何中央服务器。</p>
         </article>
         <article class="card">
+          <h3>六套主题 + 自定义配色</h3>
+          <p>暖狐、雪白、夜色、森绿、星紫五套预设，外加一套自定义主题：点八个色块用 Windows 原生选色盘挑颜色，实时预览，配色跟随主题保存。像素狐狸 logo 在雪白下用原图配色、夜色下自动反色。</p>
+        </article>
+        <article class="card">
           <h3>MPL-2.0 开源</h3>
           <p>源代码完全公开，基于 MPL-2.0 许可证发布，欢迎阅读、修改与反馈。</p>
         </article>
@@ -57,21 +61,21 @@
         <li>在启动器「联机」页点 <strong>检测网络</strong>，它会只读地告诉你本机有哪些可托管地址（公网 IPv6、IPv4 网关、防火墙规则是否已存在），不会改动任何设置。</li>
         <li>点 <strong>开服</strong>：启动器先加一条入站防火墙规则，再尝试把端口映射出去（UPnP IGD 优先，找不到网关才回落 NAT-PMP）。</li>
         <li>点 <strong>建房号</strong> 生成一个 6 位房间号（避开 I/0/1 等易混字符），朋友在「用房间号连接」里输入即可，10 分钟内有效。</li>
-        <li>IPv6 直连优先：只要本机有公网 IPv6，就推荐直接公布 IPv6 地址，绕开 NAT 与随机外网端口，CGNAT 网络下也能联机。</li>
+        <li>IPv6 直连优先：只要本机有公网 IPv6，就推荐直接公布 IPv6 地址，绕开 NAT 与随机外网端口，CGNAT 网络下也能联机。0.5.4 起双栈网络会跳过此时用不上的 NAT-PMP 长退避等待，开服更快返回。</li>
       </ol>
       <p class="muted">说明：启动器仅支持离线模式，开服会把服务器暴露给知道地址的人；生成的服务端配置已默认开启白名单，请只把地址发给朋友。</p>
     </section>
 
     <section id="download" aria-labelledby="download-h">
       <h2 id="download-h">下载</h2>
-      <p>当前版本：<strong>0.5.1</strong>（控件外观收尾 + 对齐修复）。所有版本请见 <a href="https://github.com/shouzugzs/LightFoxLauncher/releases">GitHub Releases 页</a>。</p>
+      <p>当前版本：<strong>0.5.5</strong>（像素狐狸 logo + 调色盘自定义主题 + 联机优化 + 界面美化）。所有版本请见 <a href="https://github.com/shouzugzs/LightFoxLauncher/releases">GitHub Releases 页</a>。</p>
       <table>
         <thead>
           <tr><th>文件</th><th>说明</th></tr>
         </thead>
         <tbody>
           <tr><td><code>LFL.exe</code></td><td>命令行版本，脚本与自动化友好</td></tr>
-          <tr><td><code>LFL-gui.exe</code></td><td>图形界面版本，原生 Win32 窗口（含联机页与五套主题）</td></tr>
+          <tr><td><code>LFL-gui.exe</code></td><td>图形界面版本，原生 Win32 窗口（含联机页、六套主题与自定义配色）</td></tr>
         </tbody>
       </table>
     </section>
